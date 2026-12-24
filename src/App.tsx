@@ -22,6 +22,7 @@ type ViewMode = 'title' | 'armory' | 'lobby' | 'controls' | 'match';
 const INITIAL_HUD: MatchHudState = {
   pointerLocked: false,
   touchMode: detectTouchDevice(),
+  gyroEnabled: false,
   paused: false,
   soloMode: false,
   soloHits: 0,
@@ -199,6 +200,20 @@ export default function App() {
       engineRef.current?.setPrefs(next);
       return next;
     });
+  };
+
+  const handleToggleGyro = async () => {
+    if (prefs.gyroEnabled) {
+      updatePrefs({ gyroEnabled: false });
+      return;
+    }
+    const granted = (await engineRef.current?.requestGyroPermission()) ?? false;
+    if (granted) {
+      updatePrefs({ gyroEnabled: true });
+    } else {
+      setNotice('Motion permission denied or unavailable on this device');
+      window.setTimeout(() => setNotice((curr) => (curr?.startsWith('Motion permission') ? null : curr)), 3200);
+    }
   };
 
   const handleSelectPrimary = (id: PrimaryWeaponId) => {
@@ -472,11 +487,11 @@ export default function App() {
               onToggleAds={() => engineRef.current?.toggleAds()}
               onToggleLean={(dir) => engineRef.current?.toggleLean(dir)}
               onToggleCrouch={() => engineRef.current?.toggleCrouch()}
-              onCycleStance={() => engineRef.current?.cycleStance()}
               onToggleCanted={() => engineRef.current?.toggleCanted()}
               onToggleFlashlight={() => engineRef.current?.toggleFlashlight()}
               onToggleLaser={() => engineRef.current?.toggleLaser()}
               onToggleNvg={() => engineRef.current?.toggleNvg()}
+              onToggleGyro={handleToggleGyro}
               onToggleFireMode={() => engineRef.current?.toggleFireMode()}
               onReload={() => engineRef.current?.triggerReload()}
               onCheckMag={() => engineRef.current?.triggerCheckMag()}
@@ -513,6 +528,7 @@ export default function App() {
             }}
             onSwitchBots={(botCount) => sockRef.current?.send({ type: 'room:config', botCount })}
             onResetTargets={() => engineRef.current?.resetPracticeTargets()}
+            onToggleGyro={handleToggleGyro}
             onLeaveRoom={handleLeaveRoom}
           />
         </>

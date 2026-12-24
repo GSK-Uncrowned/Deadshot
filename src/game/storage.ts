@@ -11,6 +11,8 @@ export interface PlayerPrefs {
   nvgTint: NvgTint;
   leanToggle: boolean;
   touchControls?: boolean;
+  gyroEnabled: boolean;
+  gyroSensitivity: number; // 0.2 .. 3.0
 }
 
 export function detectTouchDevice(): boolean {
@@ -30,6 +32,8 @@ const DEFAULTS: PlayerPrefs = {
   volume: 0.72,
   nvgTint: 'white',
   leanToggle: false,
+  gyroEnabled: false,
+  gyroSensitivity: 1.0,
 };
 
 export function loadPrefs(): PlayerPrefs {
@@ -46,6 +50,11 @@ export function loadPrefs(): PlayerPrefs {
       nvgTint: parsed.nvgTint === 'green' ? 'green' : 'white',
       leanToggle: Boolean(parsed.leanToggle),
       touchControls: typeof parsed.touchControls === 'boolean' ? parsed.touchControls : undefined,
+      gyroEnabled: Boolean(parsed.gyroEnabled),
+      gyroSensitivity:
+        typeof parsed.gyroSensitivity === 'number'
+          ? Math.max(0.2, Math.min(3.0, parsed.gyroSensitivity))
+          : DEFAULTS.gyroSensitivity,
     };
   } catch {
     return { ...DEFAULTS };

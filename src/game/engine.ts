@@ -27,6 +27,7 @@ export type EngineMode = 'armory' | 'match';
 export interface MatchHudState {
   pointerLocked: boolean;
   touchMode: boolean;
+  gyroEnabled: boolean;
   paused: boolean;
   soloMode: boolean;
   soloHits: number;
@@ -243,12 +244,22 @@ export class BreachlineEngine {
   private touchMoveX = 0;
   private touchMoveY = 0;
   private touchSprint = false;
+  private gyroEnabled = false;
+  private gyroHasPrev = false;
+  private gyroPrevQuat = new THREE.Quaternion();
+  private gyroCurrQuat = new THREE.Quaternion();
+  private gyroDeltaQuat = new THREE.Quaternion();
+  private gyroCamAdj = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+  private gyroScreenAdj = new THREE.Quaternion();
+  private gyroZee = new THREE.Vector3(0, 0, 1);
+  private gyroFwd = new THREE.Vector3();
   private resizeObserver: ResizeObserver;
 
   constructor(container: HTMLElement, prefs: PlayerPrefs, callbacks: EngineCallbacks) {
     this.container = container;
     this.prefs = prefs;
     this.touchMode = prefs.touchControls ?? detectTouchDevice();
+    this.gyroEnabled = Boolean(prefs.gyroEnabled);
     this.primaryWeaponId = prefs.primaryWeapon;
     this.armoryWeaponId = prefs.primaryWeapon;
     this.callbacks = callbacks;
@@ -460,11 +471,39 @@ export class BreachlineEngine {
   public setPrefs(prefs: PlayerPrefs): void {
     this.prefs = prefs;
     this.touchMode = prefs.touchControls ?? detectTouchDevice();
+    if (Boolean(prefs.gyroEnabled) !== this.gyroEnabled) {
+      this.gyroEnabled = Boolean(prefs.gyroEnabled);
+      this.gyroHasPrev = false;
+    }
     this.audio.setVolume(prefs.volume);
     this.primaryWeaponId = prefs.primaryWeapon;
     if (this.mode === 'match' && this.activeSlot === 'primary') {
       this.equipViewWeapon(prefs.primaryWeapon);
     }
+    this.emitHud();
+  }
+
+  public async requestGyroPermission(): Promise<boolean> {
+    if (typeof window === 'undefined' || typeof DeviceOrientationEvent === 'undefined') {
+      return false;
+    }
+    const devOri = DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof devOri.requestPermission === 'function') {
+      try {
+        const result = await devOri.requestPermission();
+        return result === 'granted';
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  public setGyroEnabled(enabled: boolean): void {
+    this.gyroEnabled = enabled;
+    this.gyroHasPrev = false;
     this.emitHud();
   }
 
@@ -484,9 +523,11 @@ export class BreachlineEngine {
     this.paused = paused;
     if (paused) {
       this.resetTouchInputs();
+      this.gyroHasPrev = false;
       this.ads = false;
       this.exitPointerLock();
     } else {
+      this.gyroHasPrev = false;
       this.audio.unlock();
     }
     this.emitHud();
@@ -1445,6 +1486,61 @@ export class BreachlineEngine {
       this.callbacks.onPointerLockChange(this.pointerLocked);
     };
 
+    const onDeviceOrientation = (e: DeviceOrientationEvent) => {
+      if (
+        !this.gyroEnabled ||
+        this.mode !== 'match' ||
+        !this.isPlaying() ||
+        !this.alive ||
+        e.alpha === null ||
+        e.beta === null ||
+        e.gamma === null
+      ) {
+        this.gyroHasPrev = false;
+        return;
+      }
+
+      const degToRad = Math.PI / 180;
+      const alpha = e.alpha * degToRad;
+      const beta = e.beta * degToRad;
+      const gamma = e.gamma * degToRad;
+      const screenAngle =
+        typeof screen !== 'undefined' && screen.orientation && typeof screen.orientation.angle === 'number'
+          ? screen.orientation.angle
+          : typeof (window as unknown as { orientation?: number }).orientation === 'number'
+            ? (window as unknown as { orientation: number }).orientation
+            : 0;
+      const orient = screenAngle * degToRad;
+
+      _euler.set(beta, alpha, -gamma, 'YXZ');
+      this.gyroCurrQuat.setFromEuler(_euler);
+      this.gyroCurrQuat.multiply(this.gyroCamAdj);
+      this.gyroScreenAdj.setFromAxisAngle(this.gyroZee, -orient);
+      this.gyroCurrQuat.multiply(this.gyroScreenAdj);
+
+      if (!this.gyroHasPrev) {
+        this.gyroPrevQuat.copy(this.gyroCurrQuat);
+        this.gyroHasPrev = true;
+        return;
+      }
+
+      // Compute relative rotation in the previous camera frame (gimbal-lock free across portrait/landscape)
+      this.gyroDeltaQuat.copy(this.gyroPrevQuat).invert().multiply(this.gyroCurrQuat);
+      this.gyroPrevQuat.copy(this.gyroCurrQuat);
+
+      this.gyroFwd.set(0, 0, -1).applyQuaternion(this.gyroDeltaQuat).normalize();
+      const rawYaw = Math.atan2(-this.gyroFwd.x, -this.gyroFwd.z);
+      const rawPitch = Math.asin(clamp(this.gyroFwd.y, -1, 1));
+
+      // Guard against rare compass jump spikes
+      if (Math.abs(rawYaw) > 0.35 || Math.abs(rawPitch) > 0.35) return;
+
+      const adsSensScale = this.ads ? 0.55 : 1.0;
+      const scale = this.prefs.gyroSensitivity * adsSensScale;
+      this.yaw += rawYaw * scale;
+      this.pitch = clamp(this.pitch + rawPitch * scale, -1.46, 1.46);
+    };
+
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -1459,6 +1555,7 @@ export class BreachlineEngine {
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     document.addEventListener('pointerlockchange', onPointerLockChange);
+    window.addEventListener('deviceorientation', onDeviceOrientation);
     canvas.addEventListener('contextmenu', onContextMenu);
     canvas.addEventListener('webglcontextlost', onContextLost);
 
@@ -1471,6 +1568,7 @@ export class BreachlineEngine {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
+      window.removeEventListener('deviceorientation', onDeviceOrientation);
       canvas.removeEventListener('contextmenu', onContextMenu);
       canvas.removeEventListener('webglcontextlost', onContextLost);
     };
@@ -1667,9 +1765,10 @@ export class BreachlineEngine {
       const bobX = moveMag * Math.cos(this.bobPhase) * (this.ads ? 0.0025 : 0.0085);
       const bobY = moveMag * Math.abs(Math.sin(this.bobPhase)) * (this.ads ? 0.002 : 0.009);
 
-      const hipX = 0.145;
-      const hipY = -0.145;
-      const hipZ = -0.27;
+      const leanAbs = Math.abs(this.leanCur);
+      const hipX = THREE.MathUtils.lerp(0.145, 0.02, leanAbs);
+      const hipY = THREE.MathUtils.lerp(-0.145, -0.122, leanAbs);
+      const hipZ = THREE.MathUtils.lerp(-0.27, -0.255, leanAbs);
 
       // Primary vs canted eye alignment (compensate for +45° roll rotation around Z)
       const rollAngle = this.cantedCur * (Math.PI / 4);
@@ -1928,6 +2027,7 @@ export class BreachlineEngine {
     this.callbacks.onHudUpdate({
       pointerLocked: this.pointerLocked,
       touchMode: this.touchMode,
+      gyroEnabled: this.gyroEnabled,
       paused: this.paused,
       soloMode: this.soloMode,
       soloHits: this.soloHits,

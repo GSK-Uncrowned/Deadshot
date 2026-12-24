@@ -103,20 +103,20 @@ function createWeaponMaterials(tex: ProceduralTextureLibrary, isSoftwareGl: bool
     clearcoatRoughness: 0.35,
   });
   const lensTint = new THREE.MeshPhysicalMaterial({
-    color: 0x4d8898,
-    metalness: 0.2,
-    roughness: 0.05,
+    color: 0x5ca4b8,
+    metalness: 0.1,
+    roughness: 0.04,
     transparent: true,
-    opacity: isSoftwareGl ? 0.24 : 0.22,
+    opacity: isSoftwareGl ? 0.12 : 0.10,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
   const lensClear = new THREE.MeshStandardMaterial({
     color: 0xd0ecff,
-    metalness: 0.15,
-    roughness: 0.08,
+    metalness: 0.08,
+    roughness: 0.06,
     transparent: true,
-    opacity: 0.18,
+    opacity: 0.07,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -198,6 +198,50 @@ function addCylZ(
   m.receiveShadow = true;
   parent.add(m);
   return m;
+}
+
+/** Open-ended hollow optical tube with inner matte bore and end bezel rings so players see cleanly through scopes */
+function addHollowTubeZ(
+  parent: THREE.Object3D,
+  rOuterTop: number,
+  rOuterBot: number,
+  rInner: number,
+  len: number,
+  x: number,
+  y: number,
+  z: number,
+  outerMat: THREE.Material,
+  innerMat: THREE.Material,
+  segs = 24
+): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+
+  const outerGeo = new THREE.CylinderGeometry(rOuterTop, rOuterBot, len, segs, 1, true);
+  outerGeo.rotateX(Math.PI / 2);
+  const outer = new THREE.Mesh(outerGeo, outerMat);
+  outer.castShadow = true;
+  outer.receiveShadow = true;
+  g.add(outer);
+
+  const innerGeo = new THREE.CylinderGeometry(rInner, rInner, len, segs, 1, true);
+  innerGeo.rotateX(Math.PI / 2);
+  const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+  g.add(innerMesh);
+
+  // Front bezel (-Z)
+  const frontRing = new THREE.Mesh(new THREE.RingGeometry(rInner, rOuterBot, segs), outerMat);
+  frontRing.position.z = -len / 2;
+  frontRing.rotation.y = Math.PI;
+  g.add(frontRing);
+
+  // Rear bezel (+Z)
+  const rearRing = new THREE.Mesh(new THREE.RingGeometry(rInner, rOuterTop, segs), outerMat);
+  rearRing.position.z = len / 2;
+  g.add(rearRing);
+
+  parent.add(g);
+  return g;
 }
 
 function addBevelExtrude(
@@ -337,7 +381,7 @@ function addEotechHolo(
   parent.add(g);
 }
 
-/** Aimpoint Micro T-2 on 1.93" skeletonized mount */
+/** Aimpoint Micro T-2 on 1.93" skeletonized mount (true hollow bore) */
 function addMicroT2(
   parent: THREE.Object3D,
   tex: ProceduralTextureLibrary,
@@ -349,38 +393,41 @@ function addMicroT2(
 ) {
   const g = new THREE.Group();
   g.position.set(0, yBase, z);
+  const boreMat = new THREE.MeshBasicMaterial({ color: 0x0a0b0d, side: THREE.BackSide });
+  extraMats.push(boreMat);
+
   // Skeleton riser legs
   addBox(g, 0.024, 0.008, 0.052, 0, 0.004, 0, mats.anodized);
   addBox(g, 0.012, 0.034, 0.022, -0.008, 0.022, -0.008, mats.anodized);
   addBox(g, 0.012, 0.034, 0.022, 0.008, 0.022, 0.008, mats.anodized);
-  // Tube housing
+  // Hollow tube housing
   const cy = 0.058;
-  addCylZ(g, 0.016, 0.016, 0.064, 0, cy, 0, mats.anodized, 20);
+  addHollowTubeZ(g, 0.0175, 0.0175, 0.0145, 0.064, 0, cy, 0, mats.anodized, boreMat, 24);
   // Objective rim collar
-  addCylZ(g, 0.0185, 0.0175, 0.012, 0, cy, -0.031, mats.steelDark, 20);
+  addHollowTubeZ(g, 0.0195, 0.0185, 0.0148, 0.012, 0, cy, -0.031, mats.steelDark, boreMat, 24);
   // Rear eyepiece collar
-  addCylZ(g, 0.0178, 0.0178, 0.010, 0, cy, 0.030, mats.steelDark, 20);
-  // Turret caps
-  addCylZ(g, 0.0065, 0.0065, 0.010, 0, cy + 0.017, 0.002, mats.steelDark, 12).rotation.x = Math.PI / 2;
-  addBox(g, 0.012, 0.012, 0.012, 0.016, cy + 0.004, 0.006, mats.anodized);
+  addHollowTubeZ(g, 0.019, 0.019, 0.0148, 0.010, 0, cy, 0.030, mats.steelDark, boreMat, 24);
+  // Turret caps (seated cleanly outside outer tube wall)
+  addCylZ(g, 0.0065, 0.0065, 0.008, 0, cy + 0.021, 0.002, mats.steelDark, 12).rotation.x = Math.PI / 2;
+  addBox(g, 0.010, 0.010, 0.010, 0.020, cy + 0.004, 0.006, mats.anodized);
   // Battery dial knob
-  addCylZ(g, 0.0085, 0.0085, 0.012, 0.019, cy - 0.004, -0.014, mats.steelDark, 14).rotation.y = Math.PI / 2;
-  // Optical lenses (recessed)
-  const frontLens = new THREE.Mesh(new THREE.CircleGeometry(0.0145, 20), mats.lensTint);
-  frontLens.position.set(0, cy, -0.034);
+  addCylZ(g, 0.0085, 0.0085, 0.010, 0.022, cy - 0.004, -0.014, mats.steelDark, 14).rotation.y = Math.PI / 2;
+  // Optical lenses (recessed & clear)
+  const frontLens = new THREE.Mesh(new THREE.CircleGeometry(0.0145, 22), mats.lensTint);
+  frontLens.position.set(0, cy, -0.033);
   frontLens.rotation.y = Math.PI;
   g.add(frontLens);
-  const rearLens = new THREE.Mesh(new THREE.CircleGeometry(0.0145, 20), mats.lensClear);
-  rearLens.position.set(0, cy, 0.033);
+  const rearLens = new THREE.Mesh(new THREE.CircleGeometry(0.0145, 22), mats.lensClear);
+  rearLens.position.set(0, cy, 0.032);
   g.add(rearLens);
-  // Crisp floating red dot inside tube
-  const ret = createReticleMesh(tex, 'micro', 0.022, 0, cy, -0.006, extraMats);
+  // Crisp floating red dot inside hollow tube
+  const ret = createReticleMesh(tex, 'micro', 0.022, 0, cy, -0.004, extraMats);
   g.add(ret);
   reticles.push(ret);
   parent.add(g);
 }
 
-/** Razor-style 1-4x LPVO variable scope in bronze cantilever mount */
+/** Razor-style 1-4x LPVO variable scope in bronze cantilever mount (true hollow bore) */
 function addLpvoScope(
   parent: THREE.Object3D,
   tex: ProceduralTextureLibrary,
@@ -392,36 +439,39 @@ function addLpvoScope(
 ) {
   const g = new THREE.Group();
   g.position.set(0, yBase, z);
-  const cy = 0.050;
-  // Cantilever dual-ring mount
+  const cy = 0.054;
+  const boreMat = new THREE.MeshBasicMaterial({ color: 0x090a0c, side: THREE.BackSide });
+  extraMats.push(boreMat);
+
+  // Cantilever dual-ring mount (pillars stop cleanly under tube outer wall)
   addBox(g, 0.024, 0.012, 0.095, 0, 0.006, 0.01, mats.anodized);
-  addBox(g, 0.018, 0.034, 0.022, 0, 0.024, 0.04, mats.anodized);
-  addBox(g, 0.018, 0.034, 0.022, 0, 0.024, -0.035, mats.anodized);
-  addCylZ(g, 0.020, 0.020, 0.022, 0, cy, 0.04, mats.anodized, 18);
-  addCylZ(g, 0.020, 0.020, 0.022, 0, cy, -0.035, mats.anodized, 18);
-  // Main 30mm bronze anodized tube
-  addCylZ(g, 0.0155, 0.0155, 0.24, 0, cy, -0.005, mats.bronzeOptic, 24);
-  // Rear ocular flare & throw lever
-  addCylZ(g, 0.022, 0.017, 0.055, 0, cy, 0.115, mats.bronzeOptic, 24);
-  addCylZ(g, 0.0235, 0.0235, 0.014, 0, cy, 0.088, mats.steelDark, 24);
-  addBox(g, 0.005, 0.020, 0.006, 0.018, cy + 0.016, 0.088, mats.steelDark, 0, 0, -0.5);
-  // Objective bell
-  addCylZ(g, 0.019, 0.016, 0.048, 0, cy, -0.118, mats.bronzeOptic, 24);
-  // Turrets (elevation & windage)
-  addCylZ(g, 0.011, 0.011, 0.022, 0, cy + 0.022, 0.002, mats.bronzeOptic, 16).rotation.x = Math.PI / 2;
-  addCylZ(g, 0.010, 0.010, 0.020, 0.021, cy, 0.002, mats.bronzeOptic, 16).rotation.y = Math.PI / 2;
-  addCylZ(g, 0.009, 0.009, 0.018, -0.020, cy, 0.002, mats.steelDark, 16).rotation.y = Math.PI / 2;
+  addBox(g, 0.018, 0.026, 0.022, 0, 0.021, 0.04, mats.anodized);
+  addBox(g, 0.018, 0.026, 0.022, 0, 0.021, -0.035, mats.anodized);
+  addHollowTubeZ(g, 0.0215, 0.0215, 0.0172, 0.022, 0, cy, 0.04, mats.anodized, boreMat, 22);
+  addHollowTubeZ(g, 0.0215, 0.0215, 0.0172, 0.022, 0, cy, -0.035, mats.anodized, boreMat, 22);
+  // Main 30mm hollow bronze anodized tube
+  addHollowTubeZ(g, 0.0175, 0.0175, 0.0148, 0.16, 0, cy, 0.005, mats.bronzeOptic, boreMat, 26);
+  // Rear ocular flare & throw lever (hollow so you look straight through!)
+  addHollowTubeZ(g, 0.023, 0.019, 0.0175, 0.055, 0, cy, 0.112, mats.bronzeOptic, boreMat, 26);
+  addHollowTubeZ(g, 0.0245, 0.0245, 0.0178, 0.014, 0, cy, 0.088, mats.steelDark, boreMat, 26);
+  addBox(g, 0.005, 0.018, 0.006, 0.022, cy + 0.019, 0.088, mats.steelDark, 0, 0, -0.5);
+  // Objective bell (hollow)
+  addHollowTubeZ(g, 0.018, 0.022, 0.0155, 0.052, 0, cy, -0.101, mats.bronzeOptic, boreMat, 26);
+  // Turrets (seated outside 30mm tube wall so bore stays unobstructed)
+  addCylZ(g, 0.010, 0.010, 0.016, 0, cy + 0.0255, 0.002, mats.bronzeOptic, 16).rotation.x = Math.PI / 2;
+  addCylZ(g, 0.0095, 0.0095, 0.016, 0.025, cy, 0.002, mats.bronzeOptic, 16).rotation.y = Math.PI / 2;
+  addCylZ(g, 0.0085, 0.0085, 0.014, -0.024, cy, 0.002, mats.steelDark, 16).rotation.y = Math.PI / 2;
   // Clear glass lenses
-  const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.019, 20), mats.lensClear);
-  eyeLens.position.set(0, cy, 0.141);
+  const eyeLens = new THREE.Mesh(new THREE.CircleGeometry(0.0172, 24), mats.lensClear);
+  eyeLens.position.set(0, cy, 0.138);
   g.add(eyeLens);
-  const ret = createReticleMesh(tex, 'lpvo', 0.036, 0, cy, 0.095, extraMats);
+  const ret = createReticleMesh(tex, 'lpvo', 0.030, 0, cy, 0.095, extraMats);
   g.add(ret);
   reticles.push(ret);
   parent.add(g);
 }
 
-/** 1P87 collimator for AK-105 */
+/** 1P87 collimator for AK-105 (true open window hood) */
 function add1p87Collimator(
   parent: THREE.Object3D,
   tex: ProceduralTextureLibrary,
@@ -434,16 +484,19 @@ function add1p87Collimator(
   const g = new THREE.Group();
   g.position.set(0, yBase, z);
   const cy = 0.056;
+  // Lower mount & battery base (stops cleanly below window bottom!)
   addBox(g, 0.028, 0.022, 0.068, 0, 0.011, 0.004, mats.anodized);
-  addBox(g, 0.042, 0.044, 0.048, 0, cy, 0.0, mats.anodized);
-  // Window opening frame illusion via recessed glass & dark cavity
-  addBox(g, 0.006, 0.036, 0.054, -0.019, cy + 0.002, 0.001, mats.steelDark);
-  addBox(g, 0.006, 0.036, 0.054, 0.019, cy + 0.002, 0.001, mats.steelDark);
-  addBox(g, 0.042, 0.006, 0.054, 0, cy + 0.018, 0.001, mats.steelDark);
-  const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.030, 0.028), mats.lensTint);
-  lens.position.set(0, cy + 0.001, -0.022);
+  addBox(g, 0.044, 0.016, 0.054, 0, 0.030, 0.001, mats.anodized);
+  // Hollow window frame (left wall, right wall, top hood)
+  addBox(g, 0.006, 0.038, 0.054, -0.019, cy + 0.001, 0.001, mats.steelDark);
+  addBox(g, 0.006, 0.038, 0.054, 0.019, cy + 0.001, 0.001, mats.steelDark);
+  addBox(g, 0.044, 0.006, 0.054, 0, cy + 0.019, 0.001, mats.steelDark);
+  // Brightness turret knob on left exterior wall
+  addCylZ(g, 0.007, 0.007, 0.008, -0.025, 0.032, 0.008, mats.steelDark, 12).rotation.y = Math.PI / 2;
+  const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.032, 0.031), mats.lensTint);
+  lens.position.set(0, cy + 0.001, -0.020);
   g.add(lens);
-  const ret = createReticleMesh(tex, 'collimator', 0.028, 0, cy + 0.001, -0.016, extraMats);
+  const ret = createReticleMesh(tex, 'collimator', 0.026, 0, cy + 0.001, -0.014, extraMats);
   g.add(ret);
   reticles.push(ret);
   parent.add(g);

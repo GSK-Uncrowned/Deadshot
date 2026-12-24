@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import {
+  Compass,
   Crosshair,
   Eye,
   Flashlight,
-  Layers,
   Menu,
   MoveUp,
   RotateCw,
@@ -24,11 +24,11 @@ interface MobileControlsProps {
   onToggleAds: () => void;
   onToggleLean: (dir: -1 | 1) => void;
   onToggleCrouch: () => void;
-  onCycleStance: () => void;
   onToggleCanted: () => void;
   onToggleFlashlight: () => void;
   onToggleLaser: () => void;
   onToggleNvg: () => void;
+  onToggleGyro: () => void;
   onToggleFireMode: () => void;
   onReload: () => void;
   onCheckMag: () => void;
@@ -49,11 +49,11 @@ export function MobileControls({
   onToggleAds,
   onToggleLean,
   onToggleCrouch,
-  onCycleStance,
   onToggleCanted,
   onToggleFlashlight,
   onToggleLaser,
   onToggleNvg,
+  onToggleGyro,
   onToggleFireMode,
   onReload,
   onCheckMag,
@@ -65,7 +65,7 @@ export function MobileControls({
 }: MobileControlsProps) {
   const spec = WEAPONS[hud.weaponId];
 
-  // Virtual joystick state
+  // Virtual move joystick state
   const joyBaseRef = useRef<HTMLDivElement | null>(null);
   const joyPointerId = useRef<number | null>(null);
   const joyCenter = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -75,14 +75,21 @@ export function MobileControls({
     sprinting: false,
   });
 
-  // Right-side look surface state
+  // Full-screen look surface state
   const lookPointerId = useRef<number | null>(null);
   const lookLast = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  // Fire button supports simultaneous hold + drag-to-aim
-  const firePointerId = useRef<number | null>(null);
-  const fireLast = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [fireHeld, setFireHeld] = useState(false);
+  // Dual claw fire triggers (both support hold + drag-to-aim independently)
+  const rightFirePointerId = useRef<number | null>(null);
+  const rightFireLast = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const leftFirePointerId = useRef<number | null>(null);
+  const leftFireLast = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [rightFireHeld, setRightFireHeld] = useState(false);
+  const [leftFireHeld, setLeftFireHeld] = useState(false);
+
+  const syncFireState = (rightActive: boolean, leftActive: boolean) => {
+    onFire(rightActive || leftActive);
+  };
 
   const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -144,32 +151,60 @@ export function MobileControls({
     lookPointerId.current = null;
   };
 
-  const handleFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+  const handleRightFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.preventDefault();
     e.stopPropagation();
-    if (firePointerId.current !== null) return;
-    firePointerId.current = e.pointerId;
-    fireLast.current = { x: e.clientX, y: e.clientY };
+    if (rightFirePointerId.current !== null) return;
+    rightFirePointerId.current = e.pointerId;
+    rightFireLast.current = { x: e.clientX, y: e.clientY };
     e.currentTarget.setPointerCapture(e.pointerId);
-    setFireHeld(true);
-    onFire(true);
+    setRightFireHeld(true);
+    syncFireState(true, leftFirePointerId.current !== null);
   };
 
-  const handleFireMove = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (firePointerId.current !== e.pointerId) return;
-    const dx = e.clientX - fireLast.current.x;
-    const dy = e.clientY - fireLast.current.y;
-    fireLast.current = { x: e.clientX, y: e.clientY };
+  const handleRightFireMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (rightFirePointerId.current !== e.pointerId) return;
+    const dx = e.clientX - rightFireLast.current.x;
+    const dy = e.clientY - rightFireLast.current.y;
+    rightFireLast.current = { x: e.clientX, y: e.clientY };
     if (Math.abs(dx) > 0.2 || Math.abs(dy) > 0.2) {
       onLook(dx, dy);
     }
   };
 
-  const handleFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    if (firePointerId.current !== e.pointerId) return;
-    firePointerId.current = null;
-    setFireHeld(false);
-    onFire(false);
+  const handleRightFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (rightFirePointerId.current !== e.pointerId) return;
+    rightFirePointerId.current = null;
+    setRightFireHeld(false);
+    syncFireState(false, leftFirePointerId.current !== null);
+  };
+
+  const handleLeftFireDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (leftFirePointerId.current !== null) return;
+    leftFirePointerId.current = e.pointerId;
+    leftFireLast.current = { x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setLeftFireHeld(true);
+    syncFireState(rightFirePointerId.current !== null, true);
+  };
+
+  const handleLeftFireMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (leftFirePointerId.current !== e.pointerId) return;
+    const dx = e.clientX - leftFireLast.current.x;
+    const dy = e.clientY - leftFireLast.current.y;
+    leftFireLast.current = { x: e.clientX, y: e.clientY };
+    if (Math.abs(dx) > 0.2 || Math.abs(dy) > 0.2) {
+      onLook(dx, dy);
+    }
+  };
+
+  const handleLeftFireUp = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (leftFirePointerId.current !== e.pointerId) return;
+    leftFirePointerId.current = null;
+    setLeftFireHeld(false);
+    syncFireState(rightFirePointerId.current !== null, false);
   };
 
   const btnBase =
@@ -180,15 +215,12 @@ export function MobileControls({
     color: active ? '#f3cf85' : '#eceae4',
   });
 
-  const stanceLabel =
-    hud.stance === 'low_ready' ? 'LOW' : hud.stance === 'high_ready' ? 'HIGH' : 'TAC';
-
   return (
     <div
       className="pointer-events-none fixed inset-0 z-20 overflow-hidden touch-none select-none"
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Full-screen drag-to-look zone behind buttons (excluding left joystick corner) */}
+      {/* Full-screen drag-to-look surface behind buttons */}
       {hud.alive && (
         <div
           className="pointer-events-auto absolute inset-0 touch-none"
@@ -199,114 +231,110 @@ export function MobileControls({
         />
       )}
 
-      {/* Top-left Menu, Score & compact tactical attachment strip */}
-      <div className="pointer-events-auto absolute top-0 left-0 pt-safe pl-safe p-2.5 sm:p-3.5 flex flex-col gap-2 max-w-[66vw]">
-        <div className="flex items-center gap-1.5">
+      {/* Compact top-left utility strip (Menu, Score/Reset, Attachments, Gyro, Weapon) */}
+      <div className="pointer-events-auto absolute top-0 left-0 pt-safe pl-safe p-2 sm:p-3 flex flex-wrap items-center gap-1.5 max-w-[78vw]">
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onPause();
+          }}
+          className={`${btnBase} h-9 w-9`}
+          style={btnStyle(false)}
+          aria-label="Menu"
+        >
+          <Menu className="w-4 h-4" />
+        </button>
+
+        {hud.soloMode ? (
           <button
             type="button"
             onPointerDown={(e) => {
               e.stopPropagation();
-              onPause();
+              onResetTargets?.();
             }}
-            className={`${btnBase} h-10 w-10`}
+            className={`${btnBase} h-9 px-2.5 text-[10px] font-mono-tabular font-semibold`}
             style={btnStyle(false)}
-            aria-label="Menu"
+            aria-label="Reset Targets"
           >
-            <Menu className="w-4 h-4" />
+            RST
           </button>
-          {hud.soloMode ? (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onResetTargets?.();
-              }}
-              className={`${btnBase} h-10 px-2.5 text-[10px] font-mono-tabular font-semibold`}
-              style={btnStyle(false)}
-              aria-label="Reset Targets"
-            >
-              RST
-            </button>
-          ) : (
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onToggleScoreboard();
-              }}
-              className={`${btnBase} h-10 w-10`}
-              style={btnStyle(false)}
-              aria-label="Scoreboard"
-            >
-              <Users className="w-4 h-4" />
-            </button>
-          )}
-          {hud.alive && (
-            <>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onToggleFlashlight();
-                }}
-                className={`${btnBase} h-10 w-10`}
-                style={btnStyle(hud.flashlightOn)}
-                aria-label="Flashlight"
-              >
-                <Flashlight className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onToggleLaser();
-                }}
-                className={`${btnBase} h-10 w-10`}
-                style={btnStyle(hud.laserOn)}
-                aria-label="Laser"
-              >
-                <Zap className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  onToggleNvg();
-                }}
-                className={`${btnBase} h-10 w-10`}
-                style={btnStyle(hud.nvgOn)}
-                aria-label="Night Vision"
-              >
-                <Eye className="w-4 h-4" />
-              </button>
-            </>
-          )}
-        </div>
+        ) : (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onToggleScoreboard();
+            }}
+            className={`${btnBase} h-9 w-9`}
+            style={btnStyle(false)}
+            aria-label="Scoreboard"
+          >
+            <Users className="w-4 h-4" />
+          </button>
+        )}
 
         {hud.alive && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleGyro();
+              }}
+              className={`${btnBase} h-9 px-2 gap-1 text-[10px] font-mono-tabular font-semibold`}
+              style={btnStyle(hud.gyroEnabled)}
+              aria-label="Toggle Gyroscope"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              GYRO
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleFlashlight();
+              }}
+              className={`${btnBase} h-9 w-9`}
+              style={btnStyle(hud.flashlightOn)}
+              aria-label="Flashlight"
+            >
+              <Flashlight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleLaser();
+              }}
+              className={`${btnBase} h-9 w-9`}
+              style={btnStyle(hud.laserOn)}
+              aria-label="Laser"
+            >
+              <Zap className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleNvg();
+              }}
+              className={`${btnBase} h-9 w-9`}
+              style={btnStyle(hud.nvgOn)}
+              aria-label="Night Vision"
+            >
+              <Eye className="w-3.5 h-3.5" />
+            </button>
             <button
               type="button"
               onPointerDown={(e) => {
                 e.stopPropagation();
                 onSwapWeapon();
               }}
-              className={`${btnBase} h-9 px-2.5 text-[11px] font-mono-tabular font-semibold`}
+              className={`${btnBase} h-9 px-2.5 text-[10px] font-mono-tabular font-semibold`}
               style={btnStyle(hud.activeSlot === 'secondary')}
             >
               {hud.activeSlot === 'primary' ? 'G19X' : 'PRI'}
-            </button>
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                onCycleStance();
-              }}
-              className={`${btnBase} h-9 px-2.5 gap-1 text-[10px] font-mono-tabular font-semibold`}
-              style={btnStyle(hud.stance !== 'tactical')}
-            >
-              <Layers className="w-3 h-3" />
-              {stanceLabel}
             </button>
             {spec.allowModeToggle && (
               <button
@@ -315,7 +343,7 @@ export function MobileControls({
                   e.stopPropagation();
                   onToggleFireMode();
                 }}
-                className={`${btnBase} h-9 px-2.5 text-[10px] font-mono-tabular font-semibold`}
+                className={`${btnBase} h-9 px-2 text-[10px] font-mono-tabular font-semibold`}
                 style={btnStyle(hud.fireMode === 'semi')}
               >
                 {hud.fireMode === 'auto' ? 'AUTO' : 'SEMI'}
@@ -327,19 +355,63 @@ export function MobileControls({
                 e.stopPropagation();
                 onCheckMag();
               }}
-              className={`${btnBase} h-9 px-2.5 gap-1 text-[10px] font-mono-tabular font-semibold`}
+              className={`${btnBase} h-9 px-2 gap-1 text-[10px] font-mono-tabular font-semibold`}
               style={btnStyle(hud.checkMagActive)}
             >
               <SlidersHorizontal className="w-3 h-3" />
               MAG
             </button>
-          </div>
+          </>
         )}
       </div>
 
-      {/* Left thumb zone: Lean L/R + Virtual Move Joystick */}
+      {/* Upper-right-middle primary claw fire button (not corner, right index zone) */}
       {hud.alive && (
-        <div className="pointer-events-none absolute bottom-0 left-0 pb-safe pl-safe p-4 sm:p-5 flex flex-col items-center gap-3">
+        <button
+          type="button"
+          onPointerDown={handleRightFireDown}
+          onPointerMove={handleRightFireMove}
+          onPointerUp={handleRightFireUp}
+          onPointerCancel={handleRightFireUp}
+          className="pointer-events-auto absolute top-[17%] right-[16%] sm:right-[18%] flex items-center justify-center rounded-full border-2 touch-none select-none active:scale-95 h-[74px] w-[74px]"
+          style={{
+            backgroundColor: rightFireHeld
+              ? 'rgba(212, 161, 76, 0.54)'
+              : 'rgba(212, 161, 76, 0.24)',
+            borderColor: '#d4a14c',
+            color: '#eceae4',
+          }}
+          aria-label="Fire"
+        >
+          <Crosshair className="w-7 h-7" />
+        </button>
+      )}
+
+      {/* Upper-left secondary claw fire button (CODM/PUBG style) */}
+      {hud.alive && (
+        <button
+          type="button"
+          onPointerDown={handleLeftFireDown}
+          onPointerMove={handleLeftFireMove}
+          onPointerUp={handleLeftFireUp}
+          onPointerCancel={handleLeftFireUp}
+          className="pointer-events-auto absolute top-[24%] left-[12%] sm:left-[14%] flex items-center justify-center rounded-full border-2 touch-none select-none active:scale-95 h-[66px] w-[66px]"
+          style={{
+            backgroundColor: leftFireHeld
+              ? 'rgba(212, 161, 76, 0.54)'
+              : 'rgba(212, 161, 76, 0.20)',
+            borderColor: 'rgba(212, 161, 76, 0.85)',
+            color: '#eceae4',
+          }}
+          aria-label="Left Fire"
+        >
+          <Crosshair className="w-6 h-6" />
+        </button>
+      )}
+
+      {/* Bottom-left thumb zone: Q/E lean + virtual move joystick */}
+      {hud.alive && (
+        <div className="pointer-events-none absolute bottom-0 left-0 pb-safe pl-safe p-3.5 sm:p-5 flex flex-col items-center gap-2.5">
           <div className="pointer-events-auto flex items-center gap-2.5">
             <button
               type="button"
@@ -373,14 +445,14 @@ export function MobileControls({
             onPointerMove={handleJoyMove}
             onPointerUp={handleJoyUp}
             onPointerCancel={handleJoyUp}
-            className="pointer-events-auto relative w-[124px] h-[124px] rounded-full border flex items-center justify-center touch-none"
+            className="pointer-events-auto relative w-[120px] h-[120px] rounded-full border flex items-center justify-center touch-none"
             style={{
               backgroundColor: 'rgba(12, 14, 16, 0.34)',
               borderColor: joyKnob.sprinting ? 'rgba(212, 161, 76, 0.7)' : 'rgba(255, 255, 255, 0.2)',
             }}
           >
             <div
-              className="w-12 h-12 rounded-full border pointer-events-none"
+              className="w-11 h-11 rounded-full border pointer-events-none"
               style={{
                 transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
                 backgroundColor: joyKnob.sprinting
@@ -393,10 +465,9 @@ export function MobileControls({
         </div>
       )}
 
-      {/* Right thumb zone: Fire, ADS, Reload, Crouch, Jump, Canted */}
+      {/* Bottom-right thumb cluster: ADS, Reload, Crouch, Jump, 45° Canted */}
       {hud.alive && (
-        <div className="pointer-events-none absolute bottom-0 right-0 pb-safe pr-safe p-4 sm:p-5 flex flex-col items-end gap-2.5">
-          {/* Upper utility row */}
+        <div className="pointer-events-none absolute bottom-0 right-0 pb-safe pr-safe p-3.5 sm:p-5 flex flex-col items-end gap-2.5">
           <div className="pointer-events-auto flex items-center gap-2">
             {spec.hasCanted && (
               <button
@@ -416,21 +487,9 @@ export function MobileControls({
               type="button"
               onPointerDown={(e) => {
                 e.stopPropagation();
-                onToggleCrouch();
-              }}
-              className={`${btnBase} h-12 w-12`}
-              style={btnStyle(hud.crouching)}
-              aria-label="Crouch"
-            >
-              <Shield className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onPointerDown={(e) => {
-                e.stopPropagation();
                 onJump();
               }}
-              className={`${btnBase} h-12 w-12`}
+              className={`${btnBase} h-12 w-12 rounded-full`}
               style={btnStyle(false)}
               aria-label="Jump"
             >
@@ -438,52 +497,45 @@ export function MobileControls({
             </button>
           </div>
 
-          {/* Primary combat cluster */}
           <div className="pointer-events-auto flex items-end gap-2.5">
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col items-end gap-2">
               <button
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
                   onReload();
                 }}
-                className={`${btnBase} h-12 w-14`}
+                className={`${btnBase} h-12 w-12 rounded-full`}
                 style={btnStyle(hud.reloading)}
                 aria-label="Reload"
               >
-                <RotateCw className="w-5 h-5" />
+                <RotateCw className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onPointerDown={(e) => {
                   e.stopPropagation();
-                  onToggleAds();
+                  onToggleCrouch();
                 }}
-                className={`${btnBase} h-14 w-14`}
-                style={btnStyle(hud.ads)}
-                aria-label="Aim"
+                className={`${btnBase} h-12 w-12 rounded-full`}
+                style={btnStyle(hud.crouching)}
+                aria-label="Crouch"
               >
-                <Target className="w-6 h-6" />
+                <Shield className="w-4 h-4" />
               </button>
             </div>
 
             <button
               type="button"
-              onPointerDown={handleFireDown}
-              onPointerMove={handleFireMove}
-              onPointerUp={handleFireUp}
-              onPointerCancel={handleFireUp}
-              className="flex items-center justify-center rounded-full border-2 touch-none select-none active:scale-95 h-[84px] w-[84px]"
-              style={{
-                backgroundColor: fireHeld
-                  ? 'rgba(212, 161, 76, 0.52)'
-                  : 'rgba(212, 161, 76, 0.24)',
-                borderColor: '#d4a14c',
-                color: '#eceae4',
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleAds();
               }}
-              aria-label="Fire"
+              className={`${btnBase} h-[72px] w-[72px] rounded-full border-2`}
+              style={btnStyle(hud.ads)}
+              aria-label="Aim"
             >
-              <Crosshair className="w-8 h-8" />
+              <Target className="w-7 h-7" />
             </button>
           </div>
         </div>

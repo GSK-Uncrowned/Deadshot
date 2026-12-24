@@ -21,6 +21,7 @@ interface HudOverlayProps {
   onSwitchMap: (mapId: MapId) => void;
   onSwitchBots: (botCount: number) => void;
   onResetTargets?: () => void;
+  onToggleGyro?: () => void;
   onLeaveRoom: () => void;
 }
 
@@ -46,6 +47,7 @@ export function HudOverlay({
   onSwitchMap,
   onSwitchBots,
   onResetTargets,
+  onToggleGyro,
   onLeaveRoom,
 }: HudOverlayProps) {
   const isHost = hud.soloMode || room.hostId === youId;
@@ -500,28 +502,54 @@ export function HudOverlay({
                 </div>
               </div>
 
-              {/* Touch controls toggle */}
-              <div className="flex items-center justify-between pt-3 border-t border-white/10">
-                <label className="flex items-center gap-2.5 text-xs text-[#c7ccd2] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={hud.touchMode}
-                    onChange={(e) => onUpdatePrefs({ touchControls: e.target.checked })}
-                    className="accent-[#d4a14c] w-4 h-4"
-                  />
-                  On-screen touch controls
-                </label>
+              {/* Touch & Gyroscope controls */}
+              <div className="space-y-3 pt-3 border-t border-white/10">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <label className="flex items-center gap-2.5 text-xs text-[#c7ccd2] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={hud.touchMode}
+                      onChange={(e) => onUpdatePrefs({ touchControls: e.target.checked })}
+                      className="accent-[#d4a14c] w-4 h-4"
+                    />
+                    On-screen touch controls
+                  </label>
+                  {hud.touchMode && (
+                    <label className="flex items-center gap-2.5 text-xs text-[#c7ccd2] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={hud.gyroEnabled}
+                        onChange={() => onToggleGyro?.()}
+                        className="accent-[#d4a14c] w-4 h-4"
+                      />
+                      Gyroscope aiming
+                    </label>
+                  )}
+                </div>
+
                 {hud.touchMode && (
-                  <span className="text-[11px] text-[#8c929a] hidden sm:inline">
-                    Drag screen to look · Drag fire to track
-                  </span>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-[#8c929a]">Gyro Sensitivity</span>
+                      <span className="font-mono-tabular text-[#eceae4]">{prefs.gyroSensitivity.toFixed(2)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={3.0}
+                      step={0.05}
+                      value={prefs.gyroSensitivity}
+                      onChange={(e) => onUpdatePrefs({ gyroSensitivity: parseFloat(e.target.value) })}
+                      className="tac-range w-full"
+                    />
+                  </div>
                 )}
               </div>
 
               {/* Compact control reference */}
               {hud.touchMode ? (
                 <div className="pt-2 border-t border-white/10 text-[11px] text-[#9ea5ad] leading-relaxed">
-                  Left stick moves (push fully up to sprint). Drag anywhere on screen or drag the fire button to aim.
+                  Claw layout: fire from upper-right or upper-left triggers (drag either to track). Tilt to aim with Gyro enabled; push left stick fully up to sprint.
                 </div>
               ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 pt-3 border-t border-white/10 text-[11px] text-[#9ea5ad]">
