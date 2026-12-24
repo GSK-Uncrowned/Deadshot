@@ -20,6 +20,7 @@ interface HudOverlayProps {
   onSwitchTeam: (team: Team) => void;
   onSwitchMap: (mapId: MapId) => void;
   onSwitchBots: (botCount: number) => void;
+  onResetTargets?: () => void;
   onLeaveRoom: () => void;
 }
 
@@ -44,9 +45,10 @@ export function HudOverlay({
   onSwitchTeam,
   onSwitchMap,
   onSwitchBots,
+  onResetTargets,
   onLeaveRoom,
 }: HudOverlayProps) {
-  const isHost = room.hostId === youId;
+  const isHost = hud.soloMode || room.hostId === youId;
   const spec = WEAPONS[hud.weaponId];
   const showPause = hud.touchMode ? hud.paused : !hud.pointerLocked;
   const isPlaying = hud.touchMode ? !hud.paused : hud.pointerLocked;
@@ -110,28 +112,49 @@ export function HudOverlay({
         </div>
       )}
 
-      {/* Minimal top-right kill feed */}
-      {killFeed.length > 0 && (
-        <div className="absolute top-0 right-0 pt-safe pr-safe p-2.5 sm:p-4 flex flex-col items-end gap-1 sm:gap-1.5">
-          {killFeed.map((kf) => (
-            <div
-              key={kf.id}
-              className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[11px] sm:text-xs border border-white/10"
-              style={{ backgroundColor: 'rgba(12, 14, 16, 0.76)' }}
-            >
-              <span className={kf.killerTeam === 'alpha' ? 'text-[#d4a14c]' : 'text-[#e07b72]'}>
-                {kf.killerName}
-              </span>
-              <span className="text-[#8c929a] mx-1.5">
-                {WEAPONS[kf.weaponId].shortName}
-                {kf.headshot ? ' · HS' : ''}
-              </span>
-              <span className={kf.victimTeam === 'alpha' ? 'text-[#d4a14c]' : 'text-[#e07b72]'}>
-                {kf.victimName}
-              </span>
-            </div>
-          ))}
+      {/* Minimal top-right kill feed (multiplayer) or compact target counter (solo practice) */}
+      {hud.soloMode ? (
+        <div
+          className="absolute top-0 right-0 pt-safe pr-safe p-2.5 sm:p-4"
+        >
+          <div
+            className="px-2.5 py-1 text-[11px] sm:text-xs font-mono-tabular border border-white/10 text-[#d8d5ce]"
+            style={{ backgroundColor: 'rgba(12, 14, 16, 0.76)' }}
+          >
+            <span className="text-[#d4a14c]">{hud.soloTargetsDown}</span> down
+            <span className="text-[#6d737c] mx-1.5">·</span>
+            {hud.soloHits} hits
+            {hud.soloHeadshots > 0 && (
+              <>
+                <span className="text-[#6d737c] mx-1.5">·</span>
+                <span className="text-[#d4a14c]">{hud.soloHeadshots} A-head</span>
+              </>
+            )}
+          </div>
         </div>
+      ) : (
+        killFeed.length > 0 && (
+          <div className="absolute top-0 right-0 pt-safe pr-safe p-2.5 sm:p-4 flex flex-col items-end gap-1 sm:gap-1.5">
+            {killFeed.map((kf) => (
+              <div
+                key={kf.id}
+                className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[11px] sm:text-xs border border-white/10"
+                style={{ backgroundColor: 'rgba(12, 14, 16, 0.76)' }}
+              >
+                <span className={kf.killerTeam === 'alpha' ? 'text-[#d4a14c]' : 'text-[#e07b72]'}>
+                  {kf.killerName}
+                </span>
+                <span className="text-[#8c929a] mx-1.5">
+                  {WEAPONS[kf.weaponId].shortName}
+                  {kf.headshot ? ' · HS' : ''}
+                </span>
+                <span className={kf.victimTeam === 'alpha' ? 'text-[#d4a14c]' : 'text-[#e07b72]'}>
+                  {kf.victimName}
+                </span>
+              </div>
+            ))}
+          </div>
+        )
       )}
 
       {/* Subtle server notice toast */}
@@ -302,10 +325,12 @@ export function HudOverlay({
             <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-white/10">
               <div className="min-w-0">
                 <h2 className="font-display text-xl sm:text-2xl font-semibold text-[#eceae4] truncate">
-                  {MAPS[room.mapId].name}
+                  {hud.soloMode ? `Practice Range · ${MAPS[room.mapId].name}` : MAPS[room.mapId].name}
                 </h2>
                 <p className="text-xs text-[#8c929a] font-mono-tabular mt-0.5 truncate">
-                  Room {room.code} · {room.players.length} in match · {room.mode === 'tdm' ? 'Deathmatch' : 'Skirmish'}
+                  {hud.soloMode
+                    ? `${hud.soloTotalTargets} cardboard targets · Offline solo`
+                    : `Room ${room.code} · ${room.players.length} in match · ${room.mode === 'tdm' ? 'Deathmatch' : 'Skirmish'}`}
                 </p>
               </div>
               <button
@@ -341,30 +366,44 @@ export function HudOverlay({
                 </div>
               </div>
 
-              {/* Team & Host map switch */}
+              {/* Team & Host map/bot/target controls */}
               <div className="flex flex-wrap items-start justify-between gap-4 pt-1 border-t border-white/10">
-                <div className="pt-3">
-                  <div className="text-xs text-[#8c929a] mb-1.5">Switch Side</div>
-                  <div className="flex border border-white/12">
+                {!hud.soloMode ? (
+                  <div className="pt-3">
+                    <div className="text-xs text-[#8c929a] mb-1.5">Switch Side</div>
+                    <div className="flex border border-white/12">
+                      <button
+                        onClick={() => onSwitchTeam('alpha')}
+                        className="px-3.5 py-1.5 text-xs text-[#d4a14c] hover:bg-white/6 transition-colors cursor-pointer"
+                      >
+                        Alpha
+                      </button>
+                      <button
+                        onClick={() => onSwitchTeam('bravo')}
+                        className="px-3.5 py-1.5 text-xs text-[#e07b72] hover:bg-white/6 transition-colors cursor-pointer"
+                      >
+                        Bravo
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pt-3">
+                    <div className="text-xs text-[#8c929a] mb-1.5">Targets</div>
                     <button
-                      onClick={() => onSwitchTeam('alpha')}
-                      className="px-3.5 py-1.5 text-xs text-[#d4a14c] hover:bg-white/6 transition-colors cursor-pointer"
+                      onClick={onResetTargets}
+                      className="px-3.5 py-1.5 text-xs font-medium text-[#eceae4] border border-white/18 hover:border-[#d4a14c] transition-colors cursor-pointer"
                     >
-                      Alpha
-                    </button>
-                    <button
-                      onClick={() => onSwitchTeam('bravo')}
-                      className="px-3.5 py-1.5 text-xs text-[#e07b72] hover:bg-white/6 transition-colors cursor-pointer"
-                    >
-                      Bravo
+                      Reset Targets
                     </button>
                   </div>
-                </div>
+                )}
 
                 {isHost && (
                   <div className="pt-3 flex flex-wrap gap-4">
                     <div>
-                      <div className="text-xs text-[#8c929a] mb-1.5">Change Map (Host)</div>
+                      <div className="text-xs text-[#8c929a] mb-1.5">
+                        {hud.soloMode ? 'Practice Map' : 'Change Map (Host)'}
+                      </div>
                       <div className="flex flex-wrap gap-1.5">
                         {MAP_IDS.map((m) => (
                           <button
@@ -382,24 +421,26 @@ export function HudOverlay({
                       </div>
                     </div>
 
-                    <div>
-                      <div className="text-xs text-[#8c929a] mb-1.5">AI Operators</div>
-                      <div className="flex border border-white/12">
-                        {[0, 2, 4, 6, 8].map((n) => (
-                          <button
-                            key={n}
-                            onClick={() => onSwitchBots(n)}
-                            className={`px-2.5 py-1.5 text-xs font-mono-tabular transition-colors cursor-pointer ${
-                              room.botCount === n
-                                ? 'bg-[#d4a14c] text-[#0c0e10]'
-                                : 'text-[#8c929a] hover:text-[#eceae4]'
-                            }`}
-                          >
-                            {n === 0 ? 'Off' : n}
-                          </button>
-                        ))}
+                    {!hud.soloMode && (
+                      <div>
+                        <div className="text-xs text-[#8c929a] mb-1.5">AI Operators</div>
+                        <div className="flex border border-white/12">
+                          {[0, 2, 4, 6, 8].map((n) => (
+                            <button
+                              key={n}
+                              onClick={() => onSwitchBots(n)}
+                              className={`px-2.5 py-1.5 text-xs font-mono-tabular transition-colors cursor-pointer ${
+                                room.botCount === n
+                                  ? 'bg-[#d4a14c] text-[#0c0e10]'
+                                  : 'text-[#8c929a] hover:text-[#eceae4]'
+                              }`}
+                            >
+                              {n === 0 ? 'Off' : n}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -495,19 +536,28 @@ export function HudOverlay({
                   <div><span className="font-mono-tabular text-[#eceae4]">B</span> Fire mode</div>
                   <div><span className="font-mono-tabular text-[#eceae4]">C</span> Crouch</div>
                   <div><span className="font-mono-tabular text-[#eceae4]">1 / 2</span> Primary / G19X</div>
-                  <div><span className="font-mono-tabular text-[#eceae4]">Tab</span> Scoreboard</div>
+                  <div>
+                    <span className="font-mono-tabular text-[#eceae4]">{hud.soloMode ? 'G' : 'Tab'}</span>{' '}
+                    {hud.soloMode ? 'Reset targets' : 'Scoreboard'}
+                  </div>
                 </div>
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/10">
                 <div className="text-xs text-[#8c929a]">
-                  Active: {spec.name} · Share code <span className="font-mono-tabular text-[#d4a14c]">{room.code}</span>
+                  {hud.soloMode ? (
+                    <>Active: {spec.name} · Head box drops target in 1 shot</>
+                  ) : (
+                    <>
+                      Active: {spec.name} · Share code <span className="font-mono-tabular text-[#d4a14c]">{room.code}</span>
+                    </>
+                  )}
                 </div>
                 <button
                   onClick={onLeaveRoom}
                   className="px-4 py-1.5 text-xs text-[#e07b72] border border-[#5c2b27] hover:bg-[#2a1615] transition-colors cursor-pointer"
                 >
-                  Leave Match
+                  {hud.soloMode ? 'Leave Range' : 'Leave Match'}
                 </button>
               </div>
             </div>

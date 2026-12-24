@@ -23,6 +23,11 @@ const INITIAL_HUD: MatchHudState = {
   pointerLocked: false,
   touchMode: detectTouchDevice(),
   paused: false,
+  soloMode: false,
+  soloHits: 0,
+  soloHeadshots: 0,
+  soloTargetsDown: 0,
+  soloTotalTargets: 0,
   alive: true,
   health: 100,
   ammo: 30,
@@ -45,6 +50,24 @@ const INITIAL_HUD: MatchHudState = {
   hitMarker: null,
   damageFlash: 0,
 };
+
+function makeSoloRoomSnapshot(mapId: MapId): RoomSnapshot {
+  return {
+    code: 'SOLO',
+    hostId: 'solo',
+    mapId,
+    mode: 'tdm',
+    phase: 'live',
+    roundNumber: 1,
+    roundTimeSec: 0,
+    alphaScore: 0,
+    bravoScore: 0,
+    winScore: 0,
+    winnerTeam: null,
+    botCount: 0,
+    players: [],
+  };
+}
 
 function readRoomCodeFromHash(): string {
   const m = window.location.hash.match(/room=([A-Z0-9]{4,8})/i);
@@ -202,7 +225,15 @@ export default function App() {
   };
 
   const handlePlaySolo = () => {
-    handleCreateRoom('killhouse', 'tdm', 'alpha', 5);
+    const mapId: MapId = 'killhouse';
+    setLobbyError(null);
+    setKillFeed([]);
+    setScoreboardOpen(false);
+    setRoom(makeSoloRoomSnapshot(mapId));
+    setYouId('solo');
+    setView('match');
+    engineRef.current?.enterSoloRange(mapId);
+    engineRef.current?.requestPointerLock();
   };
 
   const handleJoinRoom = (code: string, team?: Team) => {
@@ -217,7 +248,9 @@ export default function App() {
   };
 
   const handleLeaveRoom = () => {
-    sockRef.current?.send({ type: 'room:leave' });
+    if (!hud.soloMode) {
+      sockRef.current?.send({ type: 'room:leave' });
+    }
     setRoom(null);
     setYouId(null);
     setScoreboardOpen(false);
@@ -320,8 +353,7 @@ export default function App() {
             </button>
             <button
               onClick={handlePlaySolo}
-              disabled={netStatus !== 'connected'}
-              className="px-5 sm:px-6 py-3 text-xs sm:text-sm font-semibold bg-[#d4a14c] text-[#0c0e10] hover:bg-[#e1b160] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+              className="px-5 sm:px-6 py-3 text-xs sm:text-sm font-semibold bg-[#d4a14c] text-[#0c0e10] hover:bg-[#e1b160] transition-colors whitespace-nowrap cursor-pointer"
             >
               Play Solo
             </button>
@@ -455,6 +487,7 @@ export default function App() {
                 engineRef.current?.setPaused(true);
               }}
               onToggleScoreboard={() => setScoreboardOpen((open) => !open)}
+              onResetTargets={() => engineRef.current?.resetPracticeTargets()}
             />
           )}
           <HudOverlay
@@ -470,8 +503,16 @@ export default function App() {
             onResume={() => engineRef.current?.requestPointerLock()}
             onChangeLoadout={handleSelectPrimary}
             onSwitchTeam={(team) => sockRef.current?.send({ type: 'player:team', team })}
-            onSwitchMap={(mapId) => sockRef.current?.send({ type: 'room:config', mapId })}
+            onSwitchMap={(mapId) => {
+              if (hud.soloMode) {
+                setRoom(makeSoloRoomSnapshot(mapId));
+                engineRef.current?.setSoloMap(mapId);
+              } else {
+                sockRef.current?.send({ type: 'room:config', mapId });
+              }
+            }}
             onSwitchBots={(botCount) => sockRef.current?.send({ type: 'room:config', botCount })}
+            onResetTargets={() => engineRef.current?.resetPracticeTargets()}
             onLeaveRoom={handleLeaveRoom}
           />
         </>

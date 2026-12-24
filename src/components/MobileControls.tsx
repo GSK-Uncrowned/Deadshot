@@ -36,6 +36,7 @@ interface MobileControlsProps {
   onJump: () => void;
   onPause: () => void;
   onToggleScoreboard: () => void;
+  onResetTargets?: () => void;
 }
 
 const JOY_RADIUS = 44;
@@ -60,6 +61,7 @@ export function MobileControls({
   onJump,
   onPause,
   onToggleScoreboard,
+  onResetTargets,
 }: MobileControlsProps) {
   const spec = WEAPONS[hud.weaponId];
 
@@ -212,18 +214,33 @@ export function MobileControls({
           >
             <Menu className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onToggleScoreboard();
-            }}
-            className={`${btnBase} h-10 w-10`}
-            style={btnStyle(false)}
-            aria-label="Scoreboard"
-          >
-            <Users className="w-4 h-4" />
-          </button>
+          {hud.soloMode ? (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onResetTargets?.();
+              }}
+              className={`${btnBase} h-10 px-2.5 text-[10px] font-mono-tabular font-semibold`}
+              style={btnStyle(false)}
+              aria-label="Reset Targets"
+            >
+              RST
+            </button>
+          ) : (
+            <button
+              type="button"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                onToggleScoreboard();
+              }}
+              className={`${btnBase} h-10 w-10`}
+              style={btnStyle(false)}
+              aria-label="Scoreboard"
+            >
+              <Users className="w-4 h-4" />
+            </button>
+          )}
           {hud.alive && (
             <>
               <button

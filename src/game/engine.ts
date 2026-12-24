@@ -15,6 +15,7 @@ import {
 import type { PlayerSnapshot, RoomSnapshot, ServerMessage, Stance } from '../shared/protocol.ts';
 import { SIDEARM_ID, WEAPONS, type PrimaryWeaponId, type WeaponId } from '../shared/weapons.ts';
 import { TacticalAudio } from './audio.ts';
+import { createCardboardTargetSet, type PracticeTargetSet } from './cardboardTargets.ts';
 import { buildMapScene, type BuiltMap } from './mapBuilder.ts';
 import { createRemoteOperator, type RemoteOperatorRig } from './operatorModel.ts';
 import { detectTouchDevice, type PlayerPrefs } from './storage.ts';
@@ -27,6 +28,11 @@ export interface MatchHudState {
   pointerLocked: boolean;
   touchMode: boolean;
   paused: boolean;
+  soloMode: boolean;
+  soloHits: number;
+  soloHeadshots: number;
+  soloTargetsDown: number;
+  soloTotalTargets: number;
   alive: boolean;
   health: number;
   ammo: number;
@@ -147,6 +153,12 @@ export class BreachlineEngine {
   private builtMap: BuiltMap | null = null;
   private activeMapId: MapId = 'killhouse';
   private youId: string | null = null;
+  private soloMode = false;
+  private practiceTargets: PracticeTargetSet | null = null;
+  private targetRaycaster = new THREE.Raycaster();
+  private soloHits = 0;
+  private soloHeadshots = 0;
+  private soloTargetsDown = 0;
   private remoteOps = new Map<string, RemoteOperatorRig>();
   private remoteTargets = new Map<string, PlayerSnapshot>();
 
@@ -624,6 +636,7 @@ export class BreachlineEngine {
 
   public enterArmory(): void {
     this.mode = 'armory';
+    this.soloMode = false;
     this.paused = false;
     this.resetTouchInputs();
     this.activeArmoryPointers.clear();
@@ -643,13 +656,103 @@ export class BreachlineEngine {
     this.setArmoryWeapon(this.armoryWeaponId);
   }
 
+  public enterSoloRange(mapId: MapId = 'killhouse'): void {
+    this.mode = 'match';
+    this.soloMode = true;
+    this.youId = 'solo';
+    this.paused = false;
+    this.resetTouchInputs();
+    this.activeArmoryPointers.clear();
+    this.lastPinchDist = 0;
+    this.armoryGroup.visible = false;
+    this.viewRoot.visible = true;
+    this.clearRemoteOps();
+    this.soloHits = 0;
+    this.soloHeadshots = 0;
+    this.soloTargetsDown = 0;
+    this.loadMap(mapId);
+    this.loadPracticeTargets(mapId);
+
+    const sp =
+      mapId === 'killhouse'
+        ? { x: -10.8, y: 0, z: -6.0, yaw: -Math.PI * 0.5 }
+        : MAPS[mapId].alphaSpawns[0];
+    this.px = sp.x;
+    this.py = sp.y;
+    this.pz = sp.z;
+    this.yaw = sp.yaw;
+    this.pitch = 0;
+    this.leanTarget = 0;
+    this.leanCur = 0;
+    this.crouchTarget = 0;
+    this.crouchCur = 0;
+    this.health = 100;
+    this.alive = true;
+    this.primaryWeaponId = this.prefs.primaryWeapon;
+    this.activeSlot = 'primary';
+    this.flashlightOn = MAPS[mapId].atmosphere.nvgDefault;
+    this.laserOn = MAPS[mapId].atmosphere.nvgDefault;
+    this.nvgOn = MAPS[mapId].atmosphere.nvgDefault;
+    this.resetLocalAmmo();
+    this.equipViewWeapon(this.primaryWeaponId);
+    this.camera.fov = this.prefs.fov;
+    this.camera.updateProjectionMatrix();
+    this.emitHud();
+  }
+
+  public setSoloMap(mapId: MapId): void {
+    if (!this.soloMode) return;
+    this.enterSoloRange(mapId);
+  }
+
+  public resetPracticeTargets(): void {
+    if (!this.practiceTargets) return;
+    for (const rig of this.practiceTargets.targets) {
+      rig.hp = 2;
+      rig.down = false;
+      rig.downTimer = 0;
+      rig.wobble = 0;
+      rig.wobbleVel = 0;
+      for (const hole of rig.holes) rig.pivot.remove(hole);
+      rig.holes = [];
+    }
+    this.soloHits = 0;
+    this.soloHeadshots = 0;
+    this.soloTargetsDown = 0;
+    this.emitHud();
+  }
+
+  private clearPracticeTargets(): void {
+    if (!this.practiceTargets) return;
+    this.scene.remove(this.practiceTargets.group);
+    this.practiceTargets.dispose();
+    this.practiceTargets = null;
+  }
+
+  private loadPracticeTargets(mapId: MapId): void {
+    this.clearPracticeTargets();
+    this.practiceTargets = createCardboardTargetSet(mapId, this.isSoftwareGl);
+    this.scene.add(this.practiceTargets.group);
+  }
+
+  private clearRemoteOps(): void {
+    for (const rig of this.remoteOps.values()) {
+      this.scene.remove(rig.root);
+      rig.dispose();
+    }
+    this.remoteOps.clear();
+    this.remoteTargets.clear();
+  }
+
   public enterMatch(room: RoomSnapshot, youId: string): void {
     this.mode = 'match';
+    this.soloMode = false;
     this.youId = youId;
     this.paused = false;
     this.resetTouchInputs();
     this.activeArmoryPointers.clear();
     this.lastPinchDist = 0;
+    this.clearPracticeTargets();
     this.armoryGroup.visible = false;
     this.viewRoot.visible = true;
     this.loadMap(room.mapId);
@@ -873,12 +976,8 @@ export class BreachlineEngine {
   }
 
   private clearMatchObjects(): void {
-    for (const rig of this.remoteOps.values()) {
-      this.scene.remove(rig.root);
-      rig.dispose();
-    }
-    this.remoteOps.clear();
-    this.remoteTargets.clear();
+    this.clearRemoteOps();
+    this.clearPracticeTargets();
     if (this.builtMap) {
       this.scene.remove(this.builtMap.group);
       this.builtMap.dispose();
@@ -1012,12 +1111,16 @@ export class BreachlineEngine {
     _v2.z += (Math.random() - 0.5) * spread * 2;
     _v2.normalize();
 
-    this.callbacks.onFireEmit({
-      shotId: `s_${now.toFixed(0)}_${Math.random().toString(36).slice(2, 6)}`,
-      origin: [_v1.x, _v1.y, _v1.z],
-      dir: [_v2.x, _v2.y, _v2.z],
-      weaponId,
-    });
+    if (this.soloMode) {
+      this.resolveSoloShot(_v1, _v2, spec.suppressed ? 0xffe4b8 : 0xffbd66);
+    } else {
+      this.callbacks.onFireEmit({
+        shotId: `s_${now.toFixed(0)}_${Math.random().toString(36).slice(2, 6)}`,
+        origin: [_v1.x, _v1.y, _v1.z],
+        dir: [_v2.x, _v2.y, _v2.z],
+        weaponId,
+      });
+    }
 
     // Instant tactile audio + recoil + muzzle flash + brass casing
     this.audio.playGunshot(spec, 0);
@@ -1039,16 +1142,93 @@ export class BreachlineEngine {
     this.spawnBrassCasing();
   }
 
+  private resolveSoloShot(origin: THREE.Vector3, dir: THREE.Vector3, tracerColor: number): void {
+    const map = MAPS[this.activeMapId];
+    const worldHit = raycastMap(map, origin.x, origin.y, origin.z, dir.x, dir.y, dir.z, 100);
+    const maxWorldDist = worldHit ? worldHit.distance : 100;
+
+    let hitTarget = false;
+    if (this.practiceTargets && this.practiceTargets.hitMeshes.length > 0) {
+      this.targetRaycaster.set(origin, dir);
+      this.targetRaycaster.near = 0.05;
+      this.targetRaycaster.far = maxWorldDist;
+      const hits = this.targetRaycaster.intersectObjects(this.practiceTargets.hitMeshes, false);
+      if (hits.length > 0) {
+        const h = hits[0];
+        const tId = Number(h.object.userData.targetId);
+        const zone = h.object.userData.zone === 'head' ? 'head' : 'torso';
+        const rig = this.practiceTargets.targets[tId];
+        if (rig && !rig.down) {
+          hitTarget = true;
+          const pt = h.point;
+          this.spawnTracer([origin.x, origin.y, origin.z], [pt.x, pt.y, pt.z], tracerColor);
+          this.spawnImpact([pt.x, pt.y, pt.z], 0xc9ab78, false);
+
+          // Stamp bullet puncture directly onto the cardboard pivot so it tips backward with it
+          const localPt = rig.pivot.worldToLocal(pt.clone());
+          const hole = new THREE.Mesh(this.practiceTargets.holeGeo, this.practiceTargets.holeMat);
+          hole.position.set(localPt.x, localPt.y, localPt.z + (localPt.z >= 0 ? 0.004 : -0.004));
+          rig.pivot.add(hole);
+          rig.holes.push(hole);
+          if (rig.holes.length > 16) {
+            const old = rig.holes.shift()!;
+            rig.pivot.remove(old);
+          }
+
+          rig.wobbleVel -= zone === 'head' ? 7.5 : 5.2;
+          this.soloHits += 1;
+          if (zone === 'head') {
+            this.soloHeadshots += 1;
+            rig.hp = 0;
+            this.hitMarker = 'head';
+            this.audio.playHitConfirm(true);
+          } else {
+            rig.hp = Math.max(0, rig.hp - 1);
+            this.hitMarker = 'body';
+            this.audio.playHitConfirm(false);
+          }
+          this.hitMarkerTimer = 0.22;
+
+          if (rig.hp <= 0) {
+            rig.down = true;
+            rig.downTimer = 3.5;
+            this.soloTargetsDown += 1;
+          }
+          this.emitHud();
+        }
+      }
+    }
+
+    if (!hitTarget) {
+      if (worldHit) {
+        this.spawnTracer([origin.x, origin.y, origin.z], worldHit.point, tracerColor);
+        this.spawnImpact(worldHit.point, 0xbab3a6, true);
+      } else {
+        const end: [number, number, number] = [
+          origin.x + dir.x * 75,
+          origin.y + dir.y * 75,
+          origin.z + dir.z * 75,
+        ];
+        this.spawnTracer([origin.x, origin.y, origin.z], end, tracerColor);
+      }
+    }
+  }
+
   private startReload(): void {
     if (this.reloading || !this.alive) return;
     const weaponId = this.activeSlot === 'primary' ? this.primaryWeaponId : SIDEARM_ID;
     const spec = WEAPONS[weaponId];
+    if (this.soloMode && this.reserveMags[this.activeSlot] <= 0) {
+      this.reserveMags[this.activeSlot] = 4;
+    }
     if (this.reserveMags[this.activeSlot] <= 0 || this.magAmmo[this.activeSlot] >= spec.magCapacity) return;
     this.reloading = true;
     this.reloadTimer = spec.reloadTimeSec;
     this.ads = false;
     this.audio.playReloadSequence();
-    this.callbacks.onReloadEmit();
+    if (!this.soloMode) {
+      this.callbacks.onReloadEmit();
+    }
   }
 
   private handleResize(): void {
@@ -1215,6 +1395,8 @@ export class BreachlineEngine {
         }
       } else if (e.code === 'KeyR') {
         if (!e.repeat) this.startReload();
+      } else if (e.code === 'KeyG') {
+        if (!e.repeat && this.soloMode) this.resetPracticeTargets();
       } else if (e.code === 'KeyM' || e.code === 'KeyH') {
         if (!e.repeat) this.checkMagTimer = 2.6;
       } else if (e.code === 'Digit1') {
@@ -1363,6 +1545,14 @@ export class BreachlineEngine {
       if (this.reloadTimer <= 0) {
         this.reloading = false;
         this.reloadTimer = 0;
+        if (this.soloMode) {
+          this.magAmmo[this.activeSlot] = spec.magCapacity;
+          if (this.reserveMags[this.activeSlot] > 1) {
+            this.reserveMags[this.activeSlot] -= 1;
+          } else {
+            this.reserveMags[this.activeSlot] = 4;
+          }
+        }
       }
     }
     if (this.checkMagTimer > 0) this.checkMagTimer = Math.max(0, this.checkMagTimer - dt);
@@ -1675,27 +1865,53 @@ export class BreachlineEngine {
       }
     }
 
-    // 20 Hz input broadcast to server
-    this.emitTimer += dt;
-    if (this.emitTimer >= 0.05) {
-      this.emitTimer = 0;
-      this.seq += 1;
-      this.callbacks.onInputEmit({
-        x: this.px,
-        y: this.py,
-        z: this.pz,
-        yaw: this.yaw,
-        pitch: this.pitch,
-        lean: this.leanCur,
-        crouch: this.crouchCur,
-        stance: this.stance,
-        ads: this.ads,
-        canted: this.canted,
-        activeSlot: this.activeSlot,
-        flashlightOn: this.flashlightOn,
-        laserOn: this.laserOn,
-        seq: this.seq,
-      });
+    // Animate cardboard practice targets (spring wobble + knockdown/pop-up)
+    if (this.practiceTargets) {
+      for (const rig of this.practiceTargets.targets) {
+        if (rig.down) {
+          rig.downTimer -= dt;
+          rig.angle = THREE.MathUtils.damp(rig.angle, -Math.PI * 0.48, 12, dt);
+          if (rig.downTimer <= 0) {
+            rig.down = false;
+            rig.hp = 2;
+            rig.wobbleVel = 3.2;
+            for (const hole of rig.holes) rig.pivot.remove(hole);
+            rig.holes = [];
+          }
+        } else {
+          rig.angle = THREE.MathUtils.damp(rig.angle, 0, 8, dt);
+        }
+        // Damped recoil spring wobble when hit
+        rig.wobbleVel += -rig.wobble * 90 * dt;
+        rig.wobbleVel *= Math.exp(-8.5 * dt);
+        rig.wobble += rig.wobbleVel * dt;
+        rig.pivot.rotation.x = rig.angle + (rig.down ? 0 : rig.wobble);
+      }
+    }
+
+    // 20 Hz input broadcast to server (online multiplayer only)
+    if (!this.soloMode) {
+      this.emitTimer += dt;
+      if (this.emitTimer >= 0.05) {
+        this.emitTimer = 0;
+        this.seq += 1;
+        this.callbacks.onInputEmit({
+          x: this.px,
+          y: this.py,
+          z: this.pz,
+          yaw: this.yaw,
+          pitch: this.pitch,
+          lean: this.leanCur,
+          crouch: this.crouchCur,
+          stance: this.stance,
+          ads: this.ads,
+          canted: this.canted,
+          activeSlot: this.activeSlot,
+          flashlightOn: this.flashlightOn,
+          laserOn: this.laserOn,
+          seq: this.seq,
+        });
+      }
     }
 
     // 10 Hz HUD state sync
@@ -1713,6 +1929,11 @@ export class BreachlineEngine {
       pointerLocked: this.pointerLocked,
       touchMode: this.touchMode,
       paused: this.paused,
+      soloMode: this.soloMode,
+      soloHits: this.soloHits,
+      soloHeadshots: this.soloHeadshots,
+      soloTargetsDown: this.soloTargetsDown,
+      soloTotalTargets: this.practiceTargets?.targets.length ?? 0,
       alive: this.alive,
       health: this.health,
       ammo: this.magAmmo[this.activeSlot],
