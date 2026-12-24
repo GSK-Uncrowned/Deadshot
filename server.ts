@@ -44,9 +44,33 @@ const ROUND_TIME_SKIRMISH = 180;
 const ROUND_TIME_TDM = 300;
 const SNAPSHOT_INTERVAL_MS = 50; // 20 Hz
 
+interface BotBrain {
+  wpX: number;
+  wpZ: number;
+  lastCheckX: number;
+  lastCheckZ: number;
+  stuckTimer: number;
+  targetId: string | null;
+  seenAt: number;
+  lastSeenX: number;
+  lastSeenZ: number;
+  lastSeenAt: number;
+  nextThinkAt: number;
+  nextBurstAt: number;
+  burstLeft: number;
+  strafeDir: number;
+  strafeFlipAt: number;
+  crouchUntil: number;
+  leanTarget: number;
+  leanFlipAt: number;
+  reactionMs: number;
+}
+
 interface ServerPlayer {
   id: string;
-  ws: WebSocket;
+  ws: WebSocket | null;
+  isBot: boolean;
+  bot?: BotBrain;
   roomCode: string | null;
   callsign: string;
   team: Team;
@@ -90,9 +114,54 @@ interface ServerRoom {
   bravoScore: number;
   winScore: number;
   winnerTeam: Team | null;
+  botCount: number;
   players: Map<string, ServerPlayer>;
   spawnCounter: { alpha: number; bravo: number };
 }
+
+const BOT_CALLSIGNS = [
+  'Viper',
+  'Kestrel',
+  'Sable',
+  'Rook',
+  'Echo',
+  'Mako',
+  'Nomad',
+  'Ash',
+  'Warden',
+  'Specter',
+];
+
+const BOT_WAYPOINTS: Record<MapId, Array<[number, number]>> = {
+  killhouse: [
+    [-11.5, -6.0], [-10.5, 0.0], [-11.5, 6.0],
+    [-6.8, -6.0], [-4.2, -6.0], [-6.8, 0.0], [-4.2, 0.0], [-6.8, 6.0], [-4.2, 6.0],
+    [0.0, -6.4], [0.0, -2.5], [0.0, 2.5], [0.0, 6.4], [-2.2, 0.0], [2.2, 0.0],
+    [4.2, -6.0], [6.8, -6.0], [4.2, 0.0], [6.8, 0.0], [4.2, 6.0], [6.8, 6.0],
+    [11.5, -6.0], [10.5, 0.0], [11.5, 6.0],
+  ],
+  warehouse: [
+    [-13.0, -9.0], [-13.0, -4.5], [-10.0, 2.5], [-13.5, 10.0],
+    [-4.5, -9.5], [4.5, -9.5], [-4.5, -5.0], [4.5, -5.0],
+    [-4.5, 5.0], [4.5, 5.0], [-4.5, 9.5], [4.5, 9.5],
+    [0.0, -3.5], [-3.0, 0.0], [3.0, 0.0], [0.0, 3.5],
+    [13.0, 9.0], [13.0, 4.5], [10.0, -2.5], [13.5, -10.0],
+  ],
+  office: [
+    [-12.5, -7.5], [-12.5, 0.0], [-12.5, 7.5], [-8.0, -2.8], [-8.0, 2.8],
+    [-5.6, -4.2], [0.0, -4.0], [5.6, -4.2],
+    [-5.6, 4.2], [0.0, 4.0], [5.6, 4.2],
+    [-6.0, 0.0], [6.0, 0.0], [-2.5, -7.0], [2.5, 7.0],
+    [12.5, -7.5], [12.5, 0.0], [12.5, 7.5], [8.0, -2.8], [8.0, 2.8],
+  ],
+  motel: [
+    [-12.0, -5.0], [-6.0, -5.0], [0.0, -5.0], [6.0, -5.0], [12.0, -5.0],
+    [-10.5, -3.2], [-6.8, -3.2], [0.0, -3.8], [6.8, -3.2], [10.5, -3.2],
+    [-10.5, 3.2], [-6.8, 3.2], [0.0, 3.8], [6.8, 3.2], [10.5, 3.2],
+    [-3.8, 0.0], [3.8, 0.0],
+    [-12.0, 5.0], [-6.0, 5.0], [0.0, 5.0], [6.0, 5.0], [12.0, 5.0],
+  ],
+};
 
 const rooms = new Map<string, ServerRoom>();
 const clients = new Map<string, ServerPlayer>();
@@ -130,6 +199,11 @@ function sanitizePrimary(raw: unknown): PrimaryWeaponId {
   return typeof raw === 'string' && PRIMARY_WEAPON_IDS.includes(raw as PrimaryWeaponId)
     ? (raw as PrimaryWeaponId)
     : 'mk18';
+}
+
+function sanitizeBotCount(raw: unknown, fallback = 4): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  return clamp(Math.round(raw), 0, 8);
 }
 
 function getWeaponForPlayer(p: ServerPlayer): WeaponId {
@@ -173,12 +247,137 @@ function spawnPlayer(room: ServerRoom, p: ServerPlayer): void {
   p.flashlightOn = MAPS[room.mapId].atmosphere.nvgDefault;
   p.laserOn = MAPS[room.mapId].atmosphere.nvgDefault;
   resetPlayerAmmo(p);
+  if (p.isBot) {
+    const wp = pickBotWaypoint(room.mapId, p.x, p.z);
+    p.bot = {
+      wpX: wp[0],
+      wpZ: wp[1],
+      lastCheckX: p.x,
+      lastCheckZ: p.z,
+      stuckTimer: 0,
+      targetId: null,
+      seenAt: 0,
+      lastSeenX: wp[0],
+      lastSeenZ: wp[1],
+      lastSeenAt: 0,
+      nextThinkAt: 0,
+      nextBurstAt: 0,
+      burstLeft: 0,
+      strafeDir: Math.random() < 0.5 ? -1 : 1,
+      strafeFlipAt: Date.now() + 1200 + Math.random() * 1400,
+      crouchUntil: 0,
+      leanTarget: 0,
+      leanFlipAt: Date.now() + 1800,
+      reactionMs: 420 + Math.random() * 320,
+    };
+  }
+}
+
+function pickBotWaypoint(mapId: MapId, fromX: number, fromZ: number): [number, number] {
+  const list = BOT_WAYPOINTS[mapId];
+  const map = MAPS[mapId];
+  // Prefer a waypoint with clear line of sight so bots flow through doorways smoothly
+  const visible = list.filter(([wx, wz]) => {
+    const dx = wx - fromX;
+    const dz = wz - fromZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 2.2 || dist > 16) return false;
+    return !raycastMap(map, fromX, 1.2, fromZ, dx / dist, 0, dz / dist, dist - 0.5);
+  });
+  if (visible.length > 0) {
+    return visible[Math.floor(Math.random() * visible.length)];
+  }
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+function chooseBotTeam(room: ServerRoom): Team {
+  let alphaTotal = 0;
+  let bravoTotal = 0;
+  let alphaHumans = 0;
+  let bravoHumans = 0;
+  for (const p of room.players.values()) {
+    if (p.team === 'alpha') {
+      alphaTotal++;
+      if (!p.isBot) alphaHumans++;
+    } else {
+      bravoTotal++;
+      if (!p.isBot) bravoHumans++;
+    }
+  }
+  if (alphaTotal !== bravoTotal) {
+    return alphaTotal < bravoTotal ? 'alpha' : 'bravo';
+  }
+  // On ties, reinforce the team with fewer humans so solo players always have opponents
+  return alphaHumans <= bravoHumans ? 'alpha' : 'bravo';
+}
+
+function createBotPlayer(room: ServerRoom): ServerPlayer {
+  const used = new Set(Array.from(room.players.values()).map((p) => p.callsign));
+  const callsign =
+    BOT_CALLSIGNS.find((name) => !used.has(name)) ?? `Unit-${Math.floor(10 + Math.random() * 89)}`;
+  const primaryWeapon =
+    PRIMARY_WEAPON_IDS[Math.floor(Math.random() * PRIMARY_WEAPON_IDS.length)];
+  const bot: ServerPlayer = {
+    id: nextId('bot'),
+    ws: null,
+    isBot: true,
+    roomCode: room.code,
+    callsign,
+    team: chooseBotTeam(room),
+    primaryWeapon,
+    activeSlot: 'primary',
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    pitch: 0,
+    lean: 0,
+    crouch: 0,
+    stance: 'tactical',
+    ads: false,
+    canted: false,
+    flashlightOn: false,
+    laserOn: false,
+    reloading: false,
+    reloadEndsAt: 0,
+    health: 100,
+    alive: true,
+    respawnAt: 0,
+    magAmmo: { primary: 30, secondary: 17 },
+    reserveMags: { primary: 5, secondary: 3 },
+    lastShotAt: 0,
+    kills: 0,
+    deaths: 0,
+    seq: 0,
+  };
+  spawnPlayer(room, bot);
+  return bot;
+}
+
+function syncRoomBots(room: ServerRoom): void {
+  let humanCount = 0;
+  const bots: ServerPlayer[] = [];
+  for (const p of room.players.values()) {
+    if (p.isBot) bots.push(p);
+    else humanCount++;
+  }
+  const desired = Math.min(room.botCount, Math.max(0, MAX_PLAYERS_PER_ROOM - humanCount));
+  while (bots.length < desired) {
+    const bot = createBotPlayer(room);
+    room.players.set(bot.id, bot);
+    bots.push(bot);
+  }
+  while (bots.length > desired) {
+    const removed = bots.pop();
+    if (removed) room.players.delete(removed.id);
+  }
 }
 
 function toPlayerSnapshot(p: ServerPlayer): PlayerSnapshot {
   return {
     id: p.id,
     callsign: p.callsign,
+    isBot: p.isBot || undefined,
     team: p.team,
     primaryWeapon: p.primaryWeapon,
     activeSlot: p.activeSlot,
@@ -218,6 +417,7 @@ function toRoomSnapshot(room: ServerRoom): RoomSnapshot {
     bravoScore: room.bravoScore,
     winScore: room.winScore,
     winnerTeam: room.winnerTeam,
+    botCount: room.botCount,
     players: Array.from(room.players.values()).map(toPlayerSnapshot),
   };
 }
@@ -239,8 +439,8 @@ function getRoomSummaries(): RoomSummary[] {
   return list;
 }
 
-function send(ws: WebSocket, msg: ServerMessage): void {
-  if (ws.readyState === WebSocket.OPEN) {
+function send(ws: WebSocket | null, msg: ServerMessage): void {
+  if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(msg));
   }
 }
@@ -249,7 +449,7 @@ function broadcastRoom(room: ServerRoom, msg: ServerMessage, excludeId?: string)
   const payload = JSON.stringify(msg);
   for (const p of room.players.values()) {
     if (excludeId && p.id === excludeId) continue;
-    if (p.ws.readyState === WebSocket.OPEN) {
+    if (p.ws && p.ws.readyState === WebSocket.OPEN) {
       p.ws.send(payload);
     }
   }
@@ -258,7 +458,7 @@ function broadcastRoom(room: ServerRoom, msg: ServerMessage, excludeId?: string)
 function broadcastLobbyList(): void {
   const msg = JSON.stringify({ type: 'lobby:rooms', rooms: getRoomSummaries() } satisfies ServerMessage);
   for (const p of clients.values()) {
-    if (!p.roomCode && p.ws.readyState === WebSocket.OPEN) {
+    if (!p.roomCode && p.ws && p.ws.readyState === WebSocket.OPEN) {
       p.ws.send(msg);
     }
   }
@@ -301,13 +501,14 @@ function leaveCurrentRoom(player: ServerPlayer): void {
   if (!room) return;
 
   room.players.delete(player.id);
-  if (room.players.size === 0) {
+  const remainingHumans = Array.from(room.players.values()).filter((p) => !p.isBot);
+  if (remainingHumans.length === 0) {
     rooms.delete(room.code);
   } else {
     if (room.hostId === player.id) {
-      const nextHost = room.players.values().next().value as ServerPlayer | undefined;
-      if (nextHost) room.hostId = nextHost.id;
+      room.hostId = remainingHumans[0].id;
     }
+    syncRoomBots(room);
     broadcastRoom(room, { type: 'room:notice', message: `${player.callsign} left the match` });
     broadcastRoom(room, { type: 'world:snapshot', room: toRoomSnapshot(room) });
   }
@@ -493,15 +694,199 @@ function handleFire(room: ServerRoom, shooter: ServerPlayer, msg: Extract<Client
   }
 }
 
+function turnAngleTowards(current: number, target: number, maxStep: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  if (Math.abs(diff) <= maxStep) return target;
+  return current + Math.sign(diff) * maxStep;
+}
+
+function updateBots(room: ServerRoom, dtSec: number, now: number): void {
+  const map = MAPS[room.mapId];
+  const players = Array.from(room.players.values());
+
+  for (const bot of players) {
+    if (!bot.isBot || !bot.alive || !bot.bot) continue;
+    const b = bot.bot;
+    const spec = WEAPONS[getWeaponForPlayer(bot)];
+
+    // Reload automatically when empty
+    if (bot.magAmmo[bot.activeSlot] <= 0 && !bot.reloading) {
+      if (bot.reserveMags[bot.activeSlot] <= 0) {
+        bot.reserveMags[bot.activeSlot] = 3;
+      }
+      bot.reloading = true;
+      bot.reloadEndsAt = now + spec.reloadTimeSec * 1000;
+      bot.ads = false;
+      b.burstLeft = 0;
+    }
+
+    const eyeY = bot.y + EYE_HEIGHT_STAND + (EYE_HEIGHT_CROUCH - EYE_HEIGHT_STAND) * bot.crouch;
+
+    // Periodic line-of-sight scan for nearest enemy operator
+    if (now >= b.nextThinkAt) {
+      b.nextThinkAt = now + 150 + Math.random() * 80;
+      let best: ServerPlayer | null = null;
+      let bestDist = 28;
+      for (const other of players) {
+        if (other.id === bot.id || !other.alive || other.team === bot.team) continue;
+        const oEyeY =
+          other.y + EYE_HEIGHT_STAND + (EYE_HEIGHT_CROUCH - EYE_HEIGHT_STAND) * other.crouch;
+        const dx = other.x - bot.x;
+        const dy = oEyeY - eyeY;
+        const dz = other.z - bot.z;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist > bestDist || dist < 0.2) continue;
+        const hit = raycastMap(map, bot.x, eyeY, bot.z, dx / dist, dy / dist, dz / dist, dist - 0.3);
+        if (!hit) {
+          bestDist = dist;
+          best = other;
+        }
+      }
+
+      if (best) {
+        if (b.targetId !== best.id) {
+          b.targetId = best.id;
+          b.seenAt = now;
+          b.nextBurstAt = now + b.reactionMs;
+          b.burstLeft = 0;
+          if (Math.random() < 0.35) b.crouchUntil = now + 1800 + Math.random() * 1400;
+        }
+        b.lastSeenX = best.x;
+        b.lastSeenZ = best.z;
+        b.lastSeenAt = now;
+      } else {
+        b.targetId = null;
+      }
+    }
+
+    const target = b.targetId ? room.players.get(b.targetId) : null;
+    const engaged = Boolean(target && target.alive);
+    const wantCrouch = now < b.crouchUntil ? 1 : 0;
+    bot.crouch += (wantCrouch - bot.crouch) * Math.min(1, dtSec * 8);
+    bot.lean += (b.leanTarget - bot.lean) * Math.min(1, dtSec * 6);
+
+    const height = 1.78 + (1.18 - 1.78) * bot.crouch;
+
+    if (engaged && target) {
+      bot.ads = true;
+      const tEyeY =
+        target.y + EYE_HEIGHT_STAND + (EYE_HEIGHT_CROUCH - EYE_HEIGHT_STAND) * target.crouch - 0.14;
+      const dx = target.x - bot.x;
+      const dy = tEyeY - eyeY;
+      const dz = target.z - bot.z;
+      const hDist = Math.max(0.1, Math.hypot(dx, dz));
+      const wantYaw = Math.atan2(-dx, -dz);
+      const wantPitch = clamp(Math.atan2(dy, hDist), -0.9, 0.9);
+      bot.yaw = turnAngleTowards(bot.yaw, wantYaw, dtSec * 5.2);
+      bot.pitch = turnAngleTowards(bot.pitch, wantPitch, dtSec * 4.2);
+
+      // Subtle CQB strafing & leaning during gunfights
+      if (now >= b.strafeFlipAt) {
+        b.strafeDir = Math.random() < 0.25 ? 0 : Math.random() < 0.5 ? -1 : 1;
+        b.strafeFlipAt = now + 900 + Math.random() * 1100;
+      }
+      if (now >= b.leanFlipAt) {
+        b.leanTarget = Math.random() < 0.45 ? (Math.random() < 0.5 ? -0.65 : 0.65) : 0;
+        b.leanFlipAt = now + 1200 + Math.random() * 1400;
+      }
+      const strafeSpeed = 1.55;
+      const rx = Math.cos(bot.yaw);
+      const rz = -Math.sin(bot.yaw);
+      const next = resolvePlayerCollisions(
+        map,
+        { x: bot.x + rx * b.strafeDir * strafeSpeed * dtSec, y: bot.y, z: bot.z + rz * b.strafeDir * strafeSpeed * dtSec },
+        0.34,
+        height
+      );
+      bot.x = next.x;
+      bot.z = next.z;
+
+      // Controlled bursts with fair human-like spread
+      if (!bot.reloading && now >= b.nextBurstAt && now - b.seenAt >= b.reactionMs) {
+        if (b.burstLeft <= 0) {
+          b.burstLeft = 2 + Math.floor(Math.random() * 3);
+        }
+        const spread = 0.088 + (hDist > 12 ? 0.03 : 0);
+        const dirX = dx / Math.hypot(dx, dy, dz) + (Math.random() - 0.5) * spread * 2;
+        const dirY = dy / Math.hypot(dx, dy, dz) + (Math.random() - 0.5) * spread * 1.6;
+        const dirZ = dz / Math.hypot(dx, dy, dz) + (Math.random() - 0.5) * spread * 2;
+        const shotInterval = Math.max(110, 60_000 / spec.rpm);
+        if (now - bot.lastShotAt >= shotInterval) {
+          handleFire(room, bot, {
+            type: 'weapon:fire',
+            shotId: nextId('bshot'),
+            origin: [bot.x, eyeY, bot.z],
+            dir: [dirX, dirY, dirZ],
+            weaponId: getWeaponForPlayer(bot),
+          });
+          b.burstLeft -= 1;
+          b.nextBurstAt =
+            b.burstLeft > 0 ? now + shotInterval : now + 520 + Math.random() * 580;
+        }
+      }
+      bot.seq += 1;
+    } else {
+      bot.ads = false;
+      b.leanTarget = 0;
+      const destX = now - b.lastSeenAt < 3200 ? b.lastSeenX : b.wpX;
+      const destZ = now - b.lastSeenAt < 3200 ? b.lastSeenZ : b.wpZ;
+      const dx = destX - bot.x;
+      const dz = destZ - bot.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < 1.1) {
+        const nextWp = pickBotWaypoint(room.mapId, bot.x, bot.z);
+        b.wpX = nextWp[0];
+        b.wpZ = nextWp[1];
+        b.lastSeenAt = 0;
+      } else {
+        const speed = 2.65;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const resolved = resolvePlayerCollisions(
+          map,
+          { x: bot.x + nx * speed * dtSec, y: bot.y, z: bot.z + nz * speed * dtSec },
+          0.34,
+          height
+        );
+        bot.x = resolved.x;
+        bot.z = resolved.z;
+        const wantYaw = Math.atan2(-nx, -nz);
+        bot.yaw = turnAngleTowards(bot.yaw, wantYaw, dtSec * 4.5);
+        bot.pitch = turnAngleTowards(bot.pitch, 0, dtSec * 3.0);
+      }
+
+      // Stuck detection so bots never wedge against plywood corners
+      b.stuckTimer += dtSec;
+      if (b.stuckTimer >= 0.9) {
+        const moved = Math.hypot(bot.x - b.lastCheckX, bot.z - b.lastCheckZ);
+        b.lastCheckX = bot.x;
+        b.lastCheckZ = bot.z;
+        b.stuckTimer = 0;
+        if (moved < 0.35) {
+          const nextWp = pickBotWaypoint(room.mapId, bot.x, bot.z);
+          b.wpX = nextWp[0];
+          b.wpZ = nextWp[1];
+          b.lastSeenAt = 0;
+        }
+      }
+      bot.seq += 1;
+    }
+  }
+}
+
 function tickRooms(dtSec: number): void {
   const now = Date.now();
   for (const room of rooms.values()) {
-    if (room.players.size === 0) {
+    const hasHuman = Array.from(room.players.values()).some((p) => !p.isBot);
+    if (!hasHuman) {
       rooms.delete(room.code);
       continue;
     }
 
-    // Complete reloads
+    // Complete reloads & respawns
     for (const p of room.players.values()) {
       if (p.reloading && now >= p.reloadEndsAt) {
         const spec = WEAPONS[getWeaponForPlayer(p)];
@@ -530,6 +915,11 @@ function tickRooms(dtSec: number): void {
           yaw: p.yaw,
         });
       }
+    }
+
+    // Run tactical AI operators when match is live
+    if (room.phase === 'live') {
+      updateBots(room, dtSec, now);
     }
 
     // Round timers
@@ -582,6 +972,7 @@ async function startServer() {
     const player: ServerPlayer = {
       id: clientId,
       ws,
+      isBot: false,
       roomCode: null,
       callsign: 'Operator',
       team: 'alpha',
@@ -653,12 +1044,14 @@ async function startServer() {
             bravoScore: 0,
             winScore: mode === 'skirmish' ? 7 : 20,
             winnerTeam: null,
+            botCount: sanitizeBotCount(msg.botCount, 4),
             players: new Map([[player.id, player]]),
             spawnCounter: { alpha: 0, bravo: 0 },
           };
           rooms.set(code, room);
           player.roomCode = code;
           spawnPlayer(room, player);
+          syncRoomBots(room);
 
           send(ws, { type: 'room:joined', room: toRoomSnapshot(room), youId: player.id });
           broadcastLobbyList();
@@ -671,9 +1064,14 @@ async function startServer() {
             send(ws, { type: 'room:error', message: `Room "${code}" not found.` });
             return;
           }
+          // Replace a bot slot if room is full of bots so real players can always join
           if (room.players.size >= MAX_PLAYERS_PER_ROOM) {
-            send(ws, { type: 'room:error', message: 'Room is full.' });
-            return;
+            const botToKick = Array.from(room.players.values()).find((p) => p.isBot);
+            if (!botToKick) {
+              send(ws, { type: 'room:error', message: 'Room is full.' });
+              return;
+            }
+            room.players.delete(botToKick.id);
           }
           leaveCurrentRoom(player);
           player.callsign = sanitizeCallsign(msg.callsign);
@@ -685,6 +1083,7 @@ async function startServer() {
           room.players.set(player.id, player);
           player.roomCode = code;
           spawnPlayer(room, player);
+          syncRoomBots(room);
 
           send(ws, { type: 'room:joined', room: toRoomSnapshot(room), youId: player.id });
           broadcastRoom(room, { type: 'room:notice', message: `${player.callsign} joined ${player.team.toUpperCase()}` }, player.id);
@@ -701,17 +1100,29 @@ async function startServer() {
           if (!player.roomCode) return;
           const room = rooms.get(player.roomCode);
           if (!room || room.hostId !== player.id) return;
+          const mapOrModeChanged = Boolean(msg.mapId || msg.mode);
           if (msg.mapId) room.mapId = sanitizeMapId(msg.mapId);
           if (msg.mode) room.mode = msg.mode === 'skirmish' ? 'skirmish' : 'tdm';
-          room.alphaScore = 0;
-          room.bravoScore = 0;
-          room.winScore = room.mode === 'skirmish' ? 7 : 20;
-          room.roundNumber = 0;
-          startNewRound(room);
-          broadcastRoom(room, {
-            type: 'room:notice',
-            message: `Switched to ${MAPS[room.mapId].name} (${room.mode.toUpperCase()})`,
-          });
+          if (typeof msg.botCount === 'number') {
+            room.botCount = sanitizeBotCount(msg.botCount, room.botCount);
+            syncRoomBots(room);
+          }
+          if (mapOrModeChanged) {
+            room.alphaScore = 0;
+            room.bravoScore = 0;
+            room.winScore = room.mode === 'skirmish' ? 7 : 20;
+            room.roundNumber = 0;
+            startNewRound(room);
+            broadcastRoom(room, {
+              type: 'room:notice',
+              message: `Switched to ${MAPS[room.mapId].name} (${room.mode.toUpperCase()})`,
+            });
+          } else {
+            broadcastRoom(room, {
+              type: 'room:notice',
+              message: room.botCount > 0 ? `AI operators set to ${room.botCount}` : 'AI operators disabled',
+            });
+          }
           broadcastRoom(room, { type: 'world:snapshot', room: toRoomSnapshot(room) });
           broadcastLobbyList();
           break;

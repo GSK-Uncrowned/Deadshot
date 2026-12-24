@@ -9,6 +9,7 @@ export type RoundPhase = 'warmup' | 'live' | 'round_end';
 export interface PlayerSnapshot {
   id: string;
   callsign: string;
+  isBot?: boolean;
   team: Team;
   primaryWeapon: PrimaryWeaponId;
   activeSlot: 'primary' | 'secondary';
@@ -56,6 +57,7 @@ export interface RoomSnapshot {
   bravoScore: number;
   winScore: number;
   winnerTeam: Team | null;
+  botCount: number;
   players: PlayerSnapshot[];
 }
 
@@ -82,6 +84,7 @@ export type ClientMessage =
       mode: GameMode;
       primaryWeapon: PrimaryWeaponId;
       team?: Team;
+      botCount?: number;
     }
   | {
       type: 'room:join';
@@ -91,7 +94,7 @@ export type ClientMessage =
       team?: Team;
     }
   | { type: 'room:leave' }
-  | { type: 'room:config'; mapId?: MapId; mode?: GameMode }
+  | { type: 'room:config'; mapId?: MapId; mode?: GameMode; botCount?: number }
   | { type: 'player:team'; team: Team }
   | { type: 'player:loadout'; primaryWeapon: PrimaryWeaponId }
   | {

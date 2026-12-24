@@ -13,7 +13,7 @@ interface LobbyPanelProps {
   errorMsg: string | null;
   connected: boolean;
   onRefresh: () => void;
-  onCreateRoom: (mapId: MapId, mode: GameMode, team: Team) => void;
+  onCreateRoom: (mapId: MapId, mode: GameMode, team: Team, botCount: number) => void;
   onJoinRoom: (code: string, team?: Team) => void;
   onClose: () => void;
 }
@@ -34,6 +34,7 @@ export function LobbyPanel({
   const [selectedMap, setSelectedMap] = useState<MapId>('killhouse');
   const [selectedMode, setSelectedMode] = useState<GameMode>('tdm');
   const [selectedTeam, setSelectedTeam] = useState<Team>('alpha');
+  const [botCount, setBotCount] = useState<number>(4);
   const [joinCode, setJoinCode] = useState(initialJoinCode);
 
   return (
@@ -198,15 +199,33 @@ export function LobbyPanel({
                   </button>
                 </div>
               </div>
+              <div>
+                <div className="text-xs text-[#8c929a] mb-1.5">AI Operators</div>
+                <div className="flex border border-white/12">
+                  {[0, 2, 4, 6, 8].map((n) => (
+                    <button
+                      key={n}
+                      onClick={() => setBotCount(n)}
+                      className={`px-2.5 py-1.5 text-xs font-mono-tabular font-medium transition-colors cursor-pointer ${
+                        botCount === n
+                          ? 'bg-[#eceae4] text-[#0c0e10]'
+                          : 'bg-[#0c0e10] text-[#8c929a] hover:text-[#eceae4]'
+                      }`}
+                    >
+                      {n === 0 ? 'Off' : n}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <button
-              onClick={() => onCreateRoom(selectedMap, selectedMode, selectedTeam)}
+              onClick={() => onCreateRoom(selectedMap, selectedMode, selectedTeam, botCount)}
               disabled={!connected}
               className="w-full flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold bg-[#d4a14c] text-[#0c0e10] hover:bg-[#e1b160] disabled:opacity-40 transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              Create Room &amp; Deploy
+              {botCount > 0 ? 'Create Room with AI & Deploy' : 'Create Room & Deploy'}
             </button>
           </div>
 

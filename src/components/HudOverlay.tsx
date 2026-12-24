@@ -19,6 +19,7 @@ interface HudOverlayProps {
   onChangeLoadout: (id: PrimaryWeaponId) => void;
   onSwitchTeam: (team: Team) => void;
   onSwitchMap: (mapId: MapId) => void;
+  onSwitchBots: (botCount: number) => void;
   onLeaveRoom: () => void;
 }
 
@@ -42,6 +43,7 @@ export function HudOverlay({
   onChangeLoadout,
   onSwitchTeam,
   onSwitchMap,
+  onSwitchBots,
   onLeaveRoom,
 }: HudOverlayProps) {
   const isHost = room.hostId === youId;
@@ -272,6 +274,7 @@ export function HudOverlay({
                           >
                             <span className="truncate">
                               {p.callsign}
+                              {p.isBot && <span className="text-[10px] text-[#7e858e] ml-1.5">AI</span>}
                               {!p.alive ? ' (out)' : ''}
                             </span>
                             <span className="font-mono-tabular shrink-0 ml-2">
@@ -359,22 +362,43 @@ export function HudOverlay({
                 </div>
 
                 {isHost && (
-                  <div className="pt-3">
-                    <div className="text-xs text-[#8c929a] mb-1.5">Change Map (Host)</div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {MAP_IDS.map((m) => (
-                        <button
-                          key={m}
-                          onClick={() => onSwitchMap(m)}
-                          className={`px-3 py-1.5 text-xs border transition-colors cursor-pointer ${
-                            room.mapId === m
-                              ? 'border-[#d4a14c] text-[#eceae4]'
-                              : 'border-white/12 text-[#8c929a] hover:text-[#eceae4]'
-                          }`}
-                        >
-                          {MAPS[m].name}
-                        </button>
-                      ))}
+                  <div className="pt-3 flex flex-wrap gap-4">
+                    <div>
+                      <div className="text-xs text-[#8c929a] mb-1.5">Change Map (Host)</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {MAP_IDS.map((m) => (
+                          <button
+                            key={m}
+                            onClick={() => onSwitchMap(m)}
+                            className={`px-3 py-1.5 text-xs border transition-colors cursor-pointer ${
+                              room.mapId === m
+                                ? 'border-[#d4a14c] text-[#eceae4]'
+                                : 'border-white/12 text-[#8c929a] hover:text-[#eceae4]'
+                            }`}
+                          >
+                            {MAPS[m].name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-xs text-[#8c929a] mb-1.5">AI Operators</div>
+                      <div className="flex border border-white/12">
+                        {[0, 2, 4, 6, 8].map((n) => (
+                          <button
+                            key={n}
+                            onClick={() => onSwitchBots(n)}
+                            className={`px-2.5 py-1.5 text-xs font-mono-tabular transition-colors cursor-pointer ${
+                              room.botCount === n
+                                ? 'bg-[#d4a14c] text-[#0c0e10]'
+                                : 'text-[#8c929a] hover:text-[#eceae4]'
+                            }`}
+                          >
+                            {n === 0 ? 'Off' : n}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 )}

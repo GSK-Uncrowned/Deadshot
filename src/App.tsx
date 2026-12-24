@@ -188,7 +188,7 @@ export default function App() {
     engineRef.current?.setArmoryWeapon(id);
   };
 
-  const handleCreateRoom = (mapId: MapId, mode: GameMode, team: Team) => {
+  const handleCreateRoom = (mapId: MapId, mode: GameMode, team: Team, botCount: number) => {
     setLobbyError(null);
     sockRef.current?.send({
       type: 'room:create',
@@ -197,7 +197,12 @@ export default function App() {
       mode,
       primaryWeapon: prefs.primaryWeapon,
       team,
+      botCount,
     });
+  };
+
+  const handlePlaySolo = () => {
+    handleCreateRoom('killhouse', 'tdm', 'alpha', 5);
   };
 
   const handleJoinRoom = (code: string, team?: Team) => {
@@ -298,19 +303,27 @@ export default function App() {
             </p>
           </div>
 
-          <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-2.5 sm:gap-3 shrink-0">
             <button
               onClick={() => setView('armory')}
-              className="px-5 py-3 text-sm font-medium text-[#eceae4] border border-white/20 hover:border-white/45 transition-colors whitespace-nowrap cursor-pointer"
+              className="px-4 sm:px-5 py-3 text-xs sm:text-sm font-medium text-[#eceae4] border border-white/20 hover:border-white/45 transition-colors whitespace-nowrap cursor-pointer"
               style={{ backgroundColor: 'rgba(14, 17, 21, 0.8)' }}
             >
-              Inspect Weapons
+              Weapons
             </button>
             <button
               onClick={() => setView('lobby')}
-              className="px-6 py-3 text-sm font-semibold bg-[#d4a14c] text-[#0c0e10] hover:bg-[#e1b160] transition-colors whitespace-nowrap cursor-pointer"
+              className="px-4 sm:px-5 py-3 text-xs sm:text-sm font-medium text-[#eceae4] border border-white/20 hover:border-white/45 transition-colors whitespace-nowrap cursor-pointer"
+              style={{ backgroundColor: 'rgba(14, 17, 21, 0.8)' }}
             >
-              Play Multiplayer
+              Multiplayer
+            </button>
+            <button
+              onClick={handlePlaySolo}
+              disabled={netStatus !== 'connected'}
+              className="px-5 sm:px-6 py-3 text-xs sm:text-sm font-semibold bg-[#d4a14c] text-[#0c0e10] hover:bg-[#e1b160] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Play Solo
             </button>
           </div>
         </div>
@@ -458,6 +471,7 @@ export default function App() {
             onChangeLoadout={handleSelectPrimary}
             onSwitchTeam={(team) => sockRef.current?.send({ type: 'player:team', team })}
             onSwitchMap={(mapId) => sockRef.current?.send({ type: 'room:config', mapId })}
+            onSwitchBots={(botCount) => sockRef.current?.send({ type: 'room:config', botCount })}
             onLeaveRoom={handleLeaveRoom}
           />
         </>
