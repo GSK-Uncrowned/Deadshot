@@ -1,0 +1,6 @@
+{
+  "name": "Breachline",
+  "description": "Realistic browser-based CQB tactical multiplayer shooter with accurate modular-style weapon builds, physicalized optics, leaning, lights, lasers, and four distinct environments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
